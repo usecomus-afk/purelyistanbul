@@ -1,0 +1,1583 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  type User,
+} from "firebase/auth";
+import {
+  addDoc,
+  collection,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  where,
+  type Timestamp,
+} from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import {
+  Building2,
+  Check,
+  Copy,
+  DoorClosed,
+  DoorOpen,
+  Droplets,
+  Link2,
+  Loader2,
+  Lock,
+  Plus,
+  QrCode,
+  Radio,
+  Sliders,
+  Snowflake,
+  Thermometer,
+  Trash2,
+  Tv,
+  Zap,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { Hotel, RoomRemoteHubLink } from "@/lib/types";
+import { XeniosStore } from "@/lib/store";
+import {
+  getPurelyRemoteAuth,
+  getPurelyRemoteDb,
+  getPurelyRemoteFunctions,
+  isPurelyRemoteConfigured,
+} from "@/lib/purely-remote-firebase";
+
+type HvacMode = "off" | "cool" | "heat" | "auto" | "dry" | "fan";
+type HvacFanSpeed = "auto" | "min" | "low" | "medium" | "high" | "max";
+type DetailTab = "autonomy" | "scenarios" | "hardware" | "pwa_qr";
+
+interface RemoteProperty {
+  id: string;
+  name: string;
+  ownerUid: string;
+}
+
+interface RemoteHvacConfig {
+  vendor: string;
+  minTempC: number;
+  maxTempC: number;
+  allowedModes: HvacMode[];
+  maxFanSpeed: HvacFanSpeed;
+  allowTurbo: boolean;
+  power: boolean;
+  targetTempC: number;
+  mode: HvacMode;
+  fanSpeed: HvacFanSpeed;
+}
+
+interface RemoteAutonomyConfig {
+  doorOpenAutoOffEnabled: boolean;
+  doorOpenDelaySec: number;
+  welcomeModeEnabled: boolean;
+  welcomeTargetTempC: number;
+  welcomeMode: Exclude<HvacMode, "off">;
+  welcomeLeadMinutes: number;
+  unoccupiedAutoOffEnabled: boolean;
+  unoccupiedTimeoutMinutes: number;
+  checkoutAutoPowerOff: boolean;
+}
+
+interface RemotePwaConfig {
+  hotelTitle: string;
+  roomSubtitle?: string | null;
+  showWeather: boolean;
+  cityName: string;
+  latitude: number;
+  longitude: number;
+  showClimateCard: boolean;
+  showCheckoutCard: boolean;
+  enableTvTab: boolean;
+  enableAcTab: boolean;
+  showSwingToggle: boolean;
+  showSleepToggle: boolean;
+  visibleTvButtons: string[];
+  welcomeNote?: string | null;
+}
+
+interface RemoteUnit {
+  id: string;
+  name: string;
+  roomNumber: string;
+  hubMac: string | null;
+  hvacConfig: RemoteHvacConfig;
+  tvConfig: { brand: string; power: boolean; learnedButtons: string[] };
+  autonomy: RemoteAutonomyConfig;
+  pwaConfig?: RemotePwaConfig;
+  climateState?: {
+    temperature: number | null;
+    humidity: number | null;
+    dewPoint: number | null;
+    updatedAt?: Timestamp;
+  };
+  doorSummary?: { anyOpen: boolean; sensorCount: number };
+  guestAccess?: {
+    active: boolean;
+    stayId: string | null;
+    guestName: string | null;
+    reservationCode: string | null;
+    qrUrl: string | null;
+  };
+  lastAutonomyAction?: { type: string; reason: string };
+}
+
+interface RemoteScenario {
+  id: string;
+  name: string;
+  enabled: boolean;
+  triggerType:
+    | "door_open"
+    | "door_closed"
+    | "temp_above"
+    | "temp_below"
+    | "humidity_above"
+    | "checkin_lead"
+    | "checkout_reached"
+    | "unoccupied_timeout";
+  thresholdValue: number;
+  actionType: "ac_off" | "ac_set" | "tv_off" | "lock_pwa" | "notify_manager";
+  actionTempC?: number | null;
+  actionMode?: HvacMode | null;
+}
+
+interface RemoteBleSensor {
+  id: string;
+  name?: string;
+  door: "open" | "closed" | "left_open";
+  battery?: number | null;
+}
+
+const AC_BRANDS = [
+  { id: "Daikin", label: "Daikin" },
+  { id: "Mitsubishi", label: "Mitsubishi Electric" },
+  { id: "MitsubishiHeavy152", label: "Mitsubishi Heavy" },
+  { id: "Coolix", label: "Arçelik / Beko (Coolix)" },
+  { id: "VestelAc", label: "Vestel" },
+  { id: "LG", label: "LG" },
+  { id: "SamsungAc", label: "Samsung" },
+  { id: "Gree", label: "Gree / Baymak" },
+  { id: "Midea", label: "Midea / Bosch / Airfel / DemirDöküm" },
+  { id: "ToshibaAc", label: "Toshiba" },
+  { id: "FujitsuAc", label: "Fujitsu" },
+  { id: "CarrierAc64", label: "Carrier / Alarko" },
+  { id: "PanasonicAc", label: "Panasonic" },
+  { id: "HaierAc", label: "Haier" },
+] as const;
+
+const TV_BRANDS = [
+  { id: "lg", label: "LG TV (NEC · 17 Tuş)" },
+  { id: "samsung", label: "Samsung TV (17 Tuş)" },
+  { id: "sony", label: "Sony Bravia (SIRC · 17 Tuş)" },
+  { id: "philips", label: "Philips TV (RC6 · 17 Tuş)" },
+  { id: "vestel", label: "Vestel / Regal / Toshiba TR (RC5 · 17 Tuş)" },
+  { id: "arcelik_beko", label: "Arçelik / Beko / Grundig (RC5 · 17 Tuş)" },
+  { id: "tcl", label: "TCL / Android TV (NEC · 17 Tuş)" },
+] as const;
+
+const CITY_PRESETS = [
+  { name: "İstanbul", lat: 41.01, lon: 28.98 },
+  { name: "Bodrum", lat: 37.04, lon: 27.43 },
+  { name: "Alaçatı / Çeşme", lat: 38.28, lon: 26.37 },
+  { name: "Antalya", lat: 36.89, lon: 30.71 },
+  { name: "Fethiye / Göcek", lat: 36.65, lon: 29.12 },
+  { name: "Kapadokya", lat: 38.64, lon: 34.83 },
+  { name: "Sapanca", lat: 40.69, lon: 30.27 },
+] as const;
+
+const DEFAULT_PWA_CONFIG: RemotePwaConfig = {
+  hotelTitle: "PURELY / REMOTE",
+  roomSubtitle: null,
+  showWeather: true,
+  cityName: "İstanbul",
+  latitude: 41.01,
+  longitude: 28.98,
+  showClimateCard: true,
+  showCheckoutCard: true,
+  enableTvTab: true,
+  enableAcTab: true,
+  showSwingToggle: true,
+  showSleepToggle: true,
+  visibleTvButtons: [
+    "tv_power", "tv_up", "tv_down", "tv_left", "tv_right", "tv_ok",
+    "tv_back", "tv_home", "tv_menu", "tv_vol_up", "tv_vol_down",
+    "tv_ch_up", "tv_ch_down", "tv_mute", "tv_source", "tv_netflix", "tv_youtube",
+  ],
+  welcomeNote: null,
+};
+
+interface PurelyRemoteHubPanelProps {
+  hotels: Hotel[];
+}
+
+export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+
+  const [properties, setProperties] = useState<RemoteProperty[]>([]);
+  const [selectedPropId, setSelectedPropId] = useState("");
+  const [units, setUnits] = useState<RemoteUnit[]>([]);
+  const [selectedUnitId, setSelectedUnitId] = useState("");
+  const [scenarios, setScenarios] = useState<RemoteScenario[]>([]);
+  const [bleSensors, setBleSensors] = useState<RemoteBleSensor[]>([]);
+  const [learnedCount, setLearnedCount] = useState(0);
+
+  // PurelyIstanbul Hotel/Room linking selector (connects existing PurelyIstanbul QR to this unit!)
+  const [linkHotelId, setLinkHotelId] = useState(() => hotels[0]?.id ?? "");
+  const [linkRoomId, setLinkRoomId] = useState(() => hotels[0]?.rooms?.[0]?.id ?? "");
+
+  const [detailTab, setDetailTab] = useState<DetailTab>("autonomy");
+  const [busy, setBusy] = useState(false);
+
+  const [newPropName, setNewPropName] = useState("");
+  const [newUnitName, setNewUnitName] = useState("");
+  const [newUnitRoom, setNewUnitRoom] = useState("");
+
+  const [editHvac, setEditHvac] = useState<RemoteHvacConfig | null>(null);
+  const [editAutonomy, setEditAutonomy] = useState<RemoteAutonomyConfig | null>(null);
+  const [editPwa, setEditPwa] = useState<RemotePwaConfig>(DEFAULT_PWA_CONFIG);
+
+  const [scName, setScName] = useState("");
+  const [scTrigger, setScTrigger] = useState<RemoteScenario["triggerType"]>("door_open");
+  const [scThreshold, setScThreshold] = useState(120);
+  const [scAction, setScAction] = useState<RemoteScenario["actionType"]>("ac_off");
+  const [scActionTemp, setScActionTemp] = useState(23);
+
+  const [hubMacInput, setHubMacInput] = useState("9C:CC:01:61:56:C4");
+  const [hubIpInput, setHubIpInput] = useState("192.168.1.109");
+  const [hubMode, setHubMode] = useState<"tasmota" | "purely_firmware">("tasmota");
+  const [issuedHubToken, setIssuedHubToken] = useState<string | null>(null);
+  const [tvBrandId, setTvBrandId] = useState("lg");
+  const [recBtnId, setRecBtnId] = useState("tv_hdmi1");
+  const [recBtnLabel, setRecBtnLabel] = useState("HDMI 1");
+  const [recCategory, setRecCategory] = useState<"tv" | "ac" | "other">("tv");
+  const [recProto, setRecProto] = useState("NEC");
+  const [recHex, setRecHex] = useState("");
+  const [sensorMac, setSensorMac] = useState("");
+  const [sensorBindkey, setSensorBindkey] = useState("");
+  const [sensorName, setSensorName] = useState("Balkon Kapısı");
+
+  const [guestName, setGuestName] = useState("");
+  const [reservationCode, setReservationCode] = useState("");
+  const [checkInLocal, setCheckInLocal] = useState(() => toLocalInput(new Date()));
+  const [checkOutLocal, setCheckOutLocal] = useState(() =>
+    toLocalInput(new Date(Date.now() + 2 * 86400000))
+  );
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const selectedUnit = units.find((u) => u.id === selectedUnitId) ?? units[0] ?? null;
+  const targetHotel = hotels.find((h) => h.id === linkHotelId) ?? hotels[0];
+
+  useEffect(() => {
+    if (!linkHotelId && hotels[0]) {
+      setLinkHotelId(hotels[0].id);
+      setLinkRoomId(hotels[0].rooms?.[0]?.id ?? "");
+    }
+  }, [hotels, linkHotelId]);
+
+  useEffect(() => {
+    if (!isPurelyRemoteConfigured) {
+      setAuthReady(true);
+      return;
+    }
+    return onAuthStateChanged(getPurelyRemoteAuth(), (u) => {
+      setUser(u);
+      setAuthReady(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setProperties([]);
+      return;
+    }
+    const db = getPurelyRemoteDb();
+    const q = query(collection(db, "properties"), where("ownerUid", "==", user.uid));
+    return onSnapshot(q, (snap) => {
+      const list: RemoteProperty[] = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<RemoteProperty, "id">),
+      }));
+      setProperties(list);
+      setSelectedPropId((prev) =>
+        list.some((p) => p.id === prev) ? prev : list[0]?.id ?? ""
+      );
+    });
+  }, [user]);
+
+  useEffect(() => {
+    if (!selectedPropId) {
+      setUnits([]);
+      return;
+    }
+    const db = getPurelyRemoteDb();
+    return onSnapshot(collection(db, "properties", selectedPropId, "units"), (snap) => {
+      const list: RemoteUnit[] = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<RemoteUnit, "id">) }))
+        .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber, "tr", { numeric: true }));
+      setUnits(list);
+      setSelectedUnitId((prev) =>
+        list.some((u) => u.id === prev) ? prev : list[0]?.id ?? ""
+      );
+    });
+  }, [selectedPropId]);
+
+  useEffect(() => {
+    if (!selectedPropId || !selectedUnit) return;
+    setEditHvac(selectedUnit.hvacConfig);
+    setEditAutonomy(selectedUnit.autonomy);
+    setEditPwa(selectedUnit.pwaConfig ?? DEFAULT_PWA_CONFIG);
+    if (selectedUnit.hubMac) setHubMacInput(selectedUnit.hubMac);
+
+    const db = getPurelyRemoteDb();
+    const unsubScenarios = onSnapshot(
+      collection(db, "properties", selectedPropId, "units", selectedUnit.id, "scenarios"),
+      (snap) => {
+        setScenarios(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RemoteScenario, "id">) }))
+        );
+      }
+    );
+
+    let unsubBle = () => {};
+    let unsubLearned = () => {};
+    if (selectedUnit.hubMac) {
+      unsubBle = onSnapshot(collection(db, "devices", selectedUnit.hubMac, "ble"), (snap) => {
+        setBleSensors(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RemoteBleSensor, "id">) }))
+        );
+      });
+      unsubLearned = onSnapshot(
+        collection(db, "devices", selectedUnit.hubMac, "learned"),
+        (snap) => setLearnedCount(snap.size)
+      );
+    } else {
+      setBleSensors([]);
+      setLearnedCount(0);
+    }
+
+    return () => {
+      unsubScenarios();
+      unsubBle();
+      unsubLearned();
+    };
+  }, [selectedPropId, selectedUnit?.id, selectedUnit?.hubMac]);
+
+  const callFn = async <TReq, TRes = Record<string, unknown>>(
+    name: string,
+    payload: TReq
+  ): Promise<TRes> => {
+    const fn = httpsCallable<TReq, TRes>(getPurelyRemoteFunctions(), name);
+    const res = await fn(payload);
+    return res.data;
+  };
+
+  const runAction = async (successText: string, work: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await work();
+      toast.success(successText);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "İşlem sırasında hata oluştu.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * Links the selected PurelyRemoteHub unit (and its live QR URL) directly onto
+   * the chosen PurelyIstanbul Hotel Room so the guest's existing QR opens Kumanda immediately.
+   */
+  const syncUnitLinkToPurelyIstanbulRoom = (qrUrlOverride?: string | null, enabled = true) => {
+    if (!targetHotel || !linkRoomId || !selectedUnit || !selectedPropId) return;
+    const nextLink: RoomRemoteHubLink = {
+      enabled,
+      propertyId: selectedPropId,
+      unitId: selectedUnit.id,
+      hubMac: selectedUnit.hubMac || hubMacInput.replace(/[:-]/g, "").toUpperCase(),
+      hubMode,
+      localIp: hubIpInput,
+      activeQrUrl:
+        qrUrlOverride !== undefined
+          ? qrUrlOverride ?? undefined
+          : selectedUnit.guestAccess?.qrUrl ?? undefined,
+    };
+    const updatedRooms = targetHotel.rooms.map((r) =>
+      r.id === linkRoomId ? { ...r, remoteHub: nextLink } : r
+    );
+    XeniosStore.updateHotel(targetHotel.id, { rooms: updatedRooms });
+  };
+
+  if (!isPurelyRemoteConfigured) {
+    return (
+      <div className="comus-card">
+        <p className="text-sm font-medium text-[#9C4E24]">
+          PurelyRemoteHub bağlantısı için `NEXT_PUBLIC_PURELY_REMOTE_API_KEY` ortam değişkenini tanımlayın.
+        </p>
+      </div>
+    );
+  }
+
+  if (!authReady) {
+    return (
+      <div className="flex min-h-[220px] items-center justify-center gap-2 text-sm text-[#6B6B55]">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        <span>PurelyRemoteHub bağlantısı kuruluyor…</span>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="comus-card mx-auto max-w-md space-y-4">
+        <div>
+          <div className="text-[10px] font-semibold uppercase tracking-widest text-[#3B6D11]">
+            PurelyRemoteHub · IoT &amp; Kumanda Bulutu
+          </div>
+          <h2 className="comus-serif mt-1 text-2xl text-[#2C2C1A]">
+            Yönetici Oturumu Aç
+          </h2>
+          <p className="mt-1 text-xs text-[#6B6B55]">
+            Birimlerin canlı sıcaklık/nem değerlerini, açık TV &amp; klima durumlarını ve QR kumanda kısıtlamalarını yönetmek için `purely-remote-hub` hesabınızla giriş yapın.
+          </p>
+        </div>
+
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runAction("PurelyRemoteHub oturumu açıldı.", async () => {
+              await signInWithEmailAndPassword(getPurelyRemoteAuth(), email.trim(), password);
+            });
+          }}
+        >
+          <div>
+            <label className="comus-label">E-Posta</label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="comus-input min-h-[44px]"
+            />
+          </div>
+          <div>
+            <label className="comus-label">Şifre</label>
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="comus-input min-h-[44px]"
+            />
+          </div>
+          <button type="submit" disabled={busy} className="comus-btn-primary min-h-[44px] w-full">
+            {busy ? "Bağlanıyor…" : "PurelyRemoteHub'a Bağlan"}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col justify-between gap-3 border-b border-[#C8C4B0] pb-4 sm:flex-row sm:items-end">
+        <div>
+          <div className="text-xs uppercase tracking-widest text-[#3B6D11]">
+            IoT İklimlendirme · Tasmota IR Hub · Misafir QR Kumanda
+          </div>
+          <h1 className="comus-serif text-3xl font-light text-[#2C2C1A] sm:text-4xl">
+            Purely<em className="italic text-[#3B6D11]">RemoteHub</em>
+          </h1>
+          <p className="mt-1 text-sm font-light text-[#6B6B55]">
+            Her birim için canlı sıcaklık/nem, açık TV &amp; klima takibi, enerji kısıtlamaları, senaryolar ve mevcut QR kumanda yönetimi.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="comus-badge">
+            <span className="comus-badge-dot" />
+            {user.email}
+          </span>
+          <button
+            type="button"
+            onClick={() => void signOut(getPurelyRemoteAuth())}
+            className="comus-btn-ghost min-h-[44px] text-xs text-[#9C4E24]"
+          >
+            Çıkış
+          </button>
+        </div>
+      </div>
+
+      {/* Property Bar */}
+      <div className="comus-card flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {properties.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setSelectedPropId(p.id)}
+              className={`min-h-[44px] rounded-lg border px-3.5 text-xs font-medium transition ${
+                p.id === selectedPropId
+                  ? "border-[#C0DD97] bg-[#EAF3DE] text-[#3B6D11]"
+                  : "border-[#C8C4B0] bg-[#F6F1E8] text-[#6B6B55]"
+              }`}
+            >
+              <Building2 className="mr-1.5 inline h-3.5 w-3.5" />
+              {p.name}
+            </button>
+          ))}
+        </div>
+
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!newPropName.trim()) return;
+            void runAction("Yeni mülk eklendi.", async () => {
+              const ref = await addDoc(collection(getPurelyRemoteDb(), "properties"), {
+                name: newPropName.trim(),
+                timezone: "Europe/Istanbul",
+                ownerUid: user.uid,
+                managerUids: [],
+                pmsProvider: "none",
+                defaultPolicies: {
+                  minTempC: 20,
+                  maxTempC: 26,
+                  doorOpenAutoOffEnabled: true,
+                  doorOpenDelaySec: 120,
+                  welcomeModeEnabled: true,
+                  welcomeTargetTempC: 23,
+                  welcomeLeadMinutes: 30,
+                  unoccupiedAutoOffEnabled: true,
+                  unoccupiedTimeoutMinutes: 45,
+                  checkoutAutoPowerOff: true,
+                },
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              setSelectedPropId(ref.id);
+              setNewPropName("");
+            });
+          }}
+        >
+          <input
+            type="text"
+            placeholder="Yeni mülk adı…"
+            value={newPropName}
+            onChange={(e) => setNewPropName(e.target.value)}
+            className="comus-input min-h-[44px] w-44"
+          />
+          <button type="submit" disabled={busy || !newPropName.trim()} className="comus-btn-primary min-h-[44px]">
+            <Plus className="h-4 w-4" />
+            <span>Mülk Ekle</span>
+          </button>
+        </form>
+      </div>
+
+      {/* Main Split: Live Units Grid + Config Panel */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Units Live Telemetry List */}
+        <div className="comus-card space-y-3 lg:col-span-4">
+          <div className="text-[10px] font-semibold uppercase tracking-widest text-[#6B6B55]">
+            Birimler · Canlı Hub Durumu ({units.length})
+          </div>
+
+          {selectedPropId && (
+            <form
+              className="space-y-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newUnitName.trim() || !newUnitRoom.trim()) return;
+                void runAction("Yeni birim eklendi.", async () => {
+                  await addDoc(collection(getPurelyRemoteDb(), "properties", selectedPropId, "units"), {
+                    name: newUnitName.trim(),
+                    roomNumber: newUnitRoom.trim(),
+                    hubMac: null,
+                    hvacConfig: {
+                      vendor: "Daikin",
+                      minTempC: 20,
+                      maxTempC: 26,
+                      allowedModes: ["off", "cool", "heat", "dry", "auto"],
+                      maxFanSpeed: "high",
+                      allowTurbo: false,
+                      power: false,
+                      targetTempC: 24,
+                      mode: "off",
+                      fanSpeed: "auto",
+                    },
+                    tvConfig: { brand: "LG TV", power: false, learnedButtons: [] },
+                    autonomy: {
+                      doorOpenAutoOffEnabled: true,
+                      doorOpenDelaySec: 120,
+                      welcomeModeEnabled: true,
+                      welcomeTargetTempC: 23,
+                      welcomeMode: "cool",
+                      welcomeLeadMinutes: 30,
+                      unoccupiedAutoOffEnabled: true,
+                      unoccupiedTimeoutMinutes: 45,
+                      checkoutAutoPowerOff: true,
+                    },
+                    createdAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  });
+                  setNewUnitName("");
+                  setNewUnitRoom("");
+                });
+              }}
+            >
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  placeholder="Oda"
+                  value={newUnitRoom}
+                  onChange={(e) => setNewUnitRoom(e.target.value)}
+                  className="comus-input min-h-[44px]"
+                />
+                <input
+                  type="text"
+                  placeholder="Birim adı"
+                  value={newUnitName}
+                  onChange={(e) => setNewUnitName(e.target.value)}
+                  className="comus-input col-span-2 min-h-[44px]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={busy || !newUnitName.trim() || !newUnitRoom.trim()}
+                className="comus-btn-ghost min-h-[44px] w-full"
+              >
+                + Yeni Birim Ekle
+              </button>
+            </form>
+          )}
+
+          <div className="space-y-2.5 pt-1">
+            {units.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#C8C4B0] bg-[#F6F1E8] p-5 text-center text-xs text-[#6B6B55]">
+                Henüz birim eklenmedi.
+              </div>
+            ) : (
+              units.map((u) => {
+                const active = u.id === selectedUnit?.id;
+                const acOn = Boolean(u.hvacConfig?.power);
+                const tvOn = Boolean(u.tvConfig?.power);
+                return (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => setSelectedUnitId(u.id)}
+                    className={`w-full rounded-xl border p-3.5 text-left transition ${
+                      active
+                        ? "border-[#C0DD97] bg-[#EAF3DE]/80"
+                        : "border-[#C8C4B0]/70 bg-[#F6F1E8]/60 hover:bg-[#F6F1E8]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-semibold text-[#2C2C1A]">
+                        Oda {u.roomNumber} · {u.name}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                          u.guestAccess?.active
+                            ? "bg-[#EAF3DE] text-[#3B6D11]"
+                            : "bg-[#EDE8DE] text-[#6B6B55]"
+                        }`}
+                      >
+                        {u.guestAccess?.active ? "QR Aktif" : "Kilitli"}
+                      </span>
+                    </div>
+
+                    {/* Live SHT4x Temp/Humidity & Door Status */}
+                    <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[#2C2C1A]">
+                      <span className="inline-flex items-center gap-1 font-medium">
+                        <Thermometer className="h-3.5 w-3.5 text-[#3B6D11]" />
+                        {typeof u.climateState?.temperature === "number"
+                          ? `${u.climateState.temperature.toFixed(1)}°C`
+                          : "—"}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-medium">
+                        <Droplets className="h-3.5 w-3.5 text-[#3B6D11]" />
+                        {typeof u.climateState?.humidity === "number"
+                          ? `%${Math.round(u.climateState.humidity)}`
+                          : "—"}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 ${
+                          u.doorSummary?.anyOpen ? "font-semibold text-[#9C4E24]" : "text-[#6B6B55]"
+                        }`}
+                      >
+                        {u.doorSummary?.anyOpen ? (
+                          <DoorOpen className="h-3.5 w-3.5" />
+                        ) : (
+                          <DoorClosed className="h-3.5 w-3.5" />
+                        )}
+                        {u.doorSummary?.anyOpen ? "Kapı Açık" : "Kapalı"}
+                      </span>
+                    </div>
+
+                    {/* Live AC & TV Power Status Badges */}
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                          acOn
+                            ? "bg-[#3B6D11] text-white"
+                            : "bg-[#EDE8DE] text-[#6B6B55]"
+                        }`}
+                      >
+                        <Snowflake className="h-3 w-3" />
+                        {acOn ? `Klima Açık · ${u.hvacConfig.targetTempC}°C` : "Klima Kapalı"}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                          tvOn
+                            ? "bg-[#C1622F] text-white"
+                            : "bg-[#EDE8DE] text-[#6B6B55]"
+                        }`}
+                      >
+                        <Tv className="h-3 w-3" />
+                        {tvOn ? "TV Açık" : "TV Kapalı"}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Selected Unit Management Panel */}
+        <div className="comus-card space-y-5 lg:col-span-8">
+          {!selectedUnit || !editHvac || !editAutonomy ? (
+            <div className="py-12 text-center text-sm text-[#6B6B55]">
+              Canlı sensör değerlerini, kısıtlama senaryolarını ve QR kumanda ayarlarını yönetmek için soldan bir birim seçin.
+            </div>
+          ) : (
+            <>
+              {/* Unit Live Telemetry Banner */}
+              <div className="space-y-3 border-b border-[#C8C4B0]/60 pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-widest text-[#6B6B55]">
+                      Hub MAC: {selectedUnit.hubMac || "Henüz eşlenmedi"}
+                    </div>
+                    <h2 className="comus-serif text-2xl text-[#2C2C1A]">
+                      Oda {selectedUnit.roomNumber} — {selectedUnit.name}
+                    </h2>
+                  </div>
+                  {selectedUnit.lastAutonomyAction && (
+                    <span className="rounded-lg bg-[#EAF3DE] px-3 py-1.5 text-xs font-medium text-[#3B6D11]">
+                      {selectedUnit.lastAutonomyAction.reason}
+                    </span>
+                  )}
+                </div>
+
+                {/* Live Hairline Stats Grid */}
+                <div className="comus-hairline-grid grid-cols-2 sm:grid-cols-4">
+                  <div className="comus-hairline-cell !p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Sıcaklık</div>
+                    <div className="mt-1 text-lg font-semibold text-[#2C2C1A]">
+                      {typeof selectedUnit.climateState?.temperature === "number"
+                        ? `${selectedUnit.climateState.temperature.toFixed(1)}°C`
+                        : "—"}
+                    </div>
+                  </div>
+                  <div className="comus-hairline-cell !p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Nem</div>
+                    <div className="mt-1 text-lg font-semibold text-[#2C2C1A]">
+                      {typeof selectedUnit.climateState?.humidity === "number"
+                        ? `%${Math.round(selectedUnit.climateState.humidity)}`
+                        : "—"}
+                    </div>
+                  </div>
+                  <div className="comus-hairline-cell !p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Klima</div>
+                    <div className="mt-1 text-sm font-semibold text-[#3B6D11]">
+                      {selectedUnit.hvacConfig.power
+                        ? `Açık · ${selectedUnit.hvacConfig.targetTempC}°C`
+                        : "Kapalı"}
+                    </div>
+                  </div>
+                  <div className="comus-hairline-cell !p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">TV</div>
+                    <div className="mt-1 text-sm font-semibold text-[#2C2C1A]">
+                      {selectedUnit.tvConfig?.power ? "Açık" : "Kapalı"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Link PurelyRemoteHub Unit -> Existing PurelyIstanbul Hotel Room QR */}
+              {hotels.length > 0 && (
+                <div className="rounded-xl border border-[#C0DD97] bg-[#EAF3DE]/60 p-3.5 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#3B6D11]">
+                    <Link2 className="h-4 w-4" />
+                    <span>PurelyIstanbul Mevcut QR Odasına Bağla (Alt Menü → Kumanda)</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <select
+                      value={linkHotelId}
+                      onChange={(e) => {
+                        const nextH = hotels.find((h) => h.id === e.target.value);
+                        setLinkHotelId(e.target.value);
+                        setLinkRoomId(nextH?.rooms?.[0]?.id ?? "");
+                      }}
+                      className="comus-input min-h-[44px]"
+                    >
+                      {hotels.map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={linkRoomId}
+                      onChange={(e) => setLinkRoomId(e.target.value)}
+                      className="comus-input min-h-[44px]"
+                    >
+                      {(targetHotel?.rooms || []).map((r) => (
+                        <option key={r.id} value={r.id}>
+                          Oda {r.number} ({r.type})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!targetHotel || !linkRoomId}
+                      onClick={() => {
+                        syncUnitLinkToPurelyIstanbulRoom();
+                        toast.success(
+                          `PurelyIstanbul ${targetHotel?.name} odası mevcut QR alt menüsündeki Kumanda sekmesine bağlandı.`
+                        );
+                      }}
+                      className="comus-btn-primary min-h-[44px] w-full"
+                    >
+                      QR Kumandayı Eşle
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Section Tabs */}
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ["autonomy", "Kısıtlar & Limitler", Sliders],
+                    ["scenarios", "Senaryolar & BLE", Zap],
+                    ["hardware", "Hub & IR Kütüphane", Tv],
+                    ["pwa_qr", "QR & PWA Ayarları", QrCode],
+                  ] as const
+                ).map(([key, label, Icon]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setDetailTab(key)}
+                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-3.5 text-xs font-medium transition ${
+                      detailTab === key
+                        ? "border-[#C0DD97] bg-[#EAF3DE] text-[#3B6D11]"
+                        : "border-[#C8C4B0] bg-[#F6F1E8] text-[#6B6B55]"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+
+              {/* TAB 1: Energy Guardrails & Autonomous Limits */}
+              {detailTab === "autonomy" && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="comus-label">Klima Markası (IRhvac)</label>
+                      <select
+                        value={editHvac.vendor}
+                        onChange={(e) => setEditHvac({ ...editHvac, vendor: e.target.value })}
+                        className="comus-input min-h-[44px]"
+                      >
+                        {AC_BRANDS.map((b) => (
+                          <option key={b.id} value={b.id}>{b.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="comus-label">Maksimum Fan Hızı</label>
+                      <select
+                        value={editHvac.maxFanSpeed}
+                        onChange={(e) =>
+                          setEditHvac({ ...editHvac, maxFanSpeed: e.target.value as HvacFanSpeed })
+                        }
+                        className="comus-input min-h-[44px]"
+                      >
+                        <option value="low">Düşük</option>
+                        <option value="medium">Orta</option>
+                        <option value="high">Yüksek</option>
+                        <option value="max">Maksimum</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="comus-label">Asgari Derece (°C)</label>
+                      <input
+                        type="number"
+                        min={16}
+                        max={editHvac.maxTempC}
+                        value={editHvac.minTempC}
+                        onChange={(e) => setEditHvac({ ...editHvac, minTempC: Number(e.target.value) })}
+                        className="comus-input min-h-[44px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="comus-label">Azami Derece (°C)</label>
+                      <input
+                        type="number"
+                        min={editHvac.minTempC}
+                        max={30}
+                        value={editHvac.maxTempC}
+                        onChange={(e) => setEditHvac({ ...editHvac, maxTempC: Number(e.target.value) })}
+                        className="comus-input min-h-[44px]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                    <ToggleLine
+                      label="Turbo / Maksimum Performansa İzin Ver"
+                      checked={editHvac.allowTurbo}
+                      onChange={(v) => setEditHvac({ ...editHvac, allowTurbo: v })}
+                    />
+                    <ToggleLine
+                      label={`Kapı/Pencere Açıkken Klimayı Kapat (${editAutonomy.doorOpenDelaySec} sn)`}
+                      checked={editAutonomy.doorOpenAutoOffEnabled}
+                      onChange={(v) => setEditAutonomy({ ...editAutonomy, doorOpenAutoOffEnabled: v })}
+                    />
+                    <ToggleLine
+                      label={`Check-In Karşılama Modu (${editAutonomy.welcomeTargetTempC}°C)`}
+                      checked={editAutonomy.welcomeModeEnabled}
+                      onChange={(v) => setEditAutonomy({ ...editAutonomy, welcomeModeEnabled: v })}
+                    />
+                    <ToggleLine
+                      label={`Boş Oda Otomatik Klima & TV Kapat (${editAutonomy.unoccupiedTimeoutMinutes} dk)`}
+                      checked={editAutonomy.unoccupiedAutoOffEnabled}
+                      onChange={(v) => setEditAutonomy({ ...editAutonomy, unoccupiedAutoOffEnabled: v })}
+                    />
+                    <ToggleLine
+                      label="Check-Out Saatinde Klima & TV Kapat"
+                      checked={editAutonomy.checkoutAutoPowerOff}
+                      onChange={(v) => setEditAutonomy({ ...editAutonomy, checkoutAutoPowerOff: v })}
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void runAction("Kısıtlama ve otonomi politikaları kaydedildi.", async () => {
+                        await callFn("updateUnitPolicies", {
+                          propertyId: selectedPropId,
+                          unitId: selectedUnit.id,
+                          hvacConfig: editHvac,
+                          autonomy: editAutonomy,
+                        });
+                      })
+                    }
+                    className="comus-btn-primary min-h-[44px] w-full"
+                  >
+                    Politikaları Kaydet &amp; Hub&apos;a Gönder
+                  </button>
+                </div>
+              )}
+
+              {/* TAB 2: Scenarios & Xiaomi BLE Sensors */}
+              {detailTab === "scenarios" && (
+                <div className="space-y-4">
+                  <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                      Yeni Koşullu Senaryo (EĞER → O ZAMAN)
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        placeholder="Senaryo adı (ör. Balkon açılınca klimayı kapat)"
+                        value={scName}
+                        onChange={(e) => setScName(e.target.value)}
+                        className="comus-input min-h-[44px] sm:col-span-2"
+                      />
+                      <select
+                        value={scTrigger}
+                        onChange={(e) => setScTrigger(e.target.value as RemoteScenario["triggerType"])}
+                        className="comus-input min-h-[44px]"
+                      >
+                        <option value="door_open">Kapı / Pencere Açılırsa</option>
+                        <option value="temp_above">Sıcaklık Üzerine Çıkarsa (°C)</option>
+                        <option value="temp_below">Sıcaklık Altına Düşerse (°C)</option>
+                        <option value="humidity_above">Nem Üzerine Çıkarsa (%)</option>
+                        <option value="unoccupied_timeout">Boş Oda Süresi Dolunca (dk)</option>
+                      </select>
+                      <input
+                        type="number"
+                        value={scThreshold}
+                        onChange={(e) => setScThreshold(Number(e.target.value))}
+                        className="comus-input min-h-[44px]"
+                      />
+                      <select
+                        value={scAction}
+                        onChange={(e) => setScAction(e.target.value as RemoteScenario["actionType"])}
+                        className="comus-input min-h-[44px]"
+                      >
+                        <option value="ac_off">Klimayı Kapat</option>
+                        <option value="ac_set">Klimayı Hedef Dereceye Ayarla</option>
+                        <option value="tv_off">TV&apos;yi Kapat</option>
+                        <option value="notify_manager">Yöneticiye Bildirim Gönder</option>
+                      </select>
+                      {scAction === "ac_set" && (
+                        <input
+                          type="number"
+                          min={editHvac.minTempC}
+                          max={editHvac.maxTempC}
+                          value={scActionTemp}
+                          onChange={(e) => setScActionTemp(Number(e.target.value))}
+                          className="comus-input min-h-[44px]"
+                        />
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy || !scName.trim()}
+                      onClick={() =>
+                        void runAction("Senaryo kaydedildi.", async () => {
+                          await callFn("upsertUnitScenario", {
+                            propertyId: selectedPropId,
+                            unitId: selectedUnit.id,
+                            name: scName.trim(),
+                            enabled: true,
+                            triggerType: scTrigger,
+                            thresholdValue: scThreshold,
+                            actionType: scAction,
+                            actionTempC: scAction === "ac_set" ? scActionTemp : null,
+                            actionMode: scAction === "ac_set" ? "cool" : null,
+                          });
+                          setScName("");
+                        })
+                      }
+                      className="comus-btn-primary min-h-[44px]"
+                    >
+                      Senaryoyu Kaydet
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {scenarios.map((sc) => (
+                      <div
+                        key={sc.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[#C8C4B0]/70 bg-[#FFFCFA] p-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium">{sc.name}</div>
+                          <div className="text-xs text-[#6B6B55]">
+                            {sc.triggerType} ({sc.thresholdValue}) → {sc.actionType}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Senaryoyu sil"
+                          onClick={() =>
+                            void runAction("Senaryo silindi.", async () => {
+                              await callFn("deleteUnitScenario", {
+                                propertyId: selectedPropId,
+                                unitId: selectedUnit.id,
+                                scenarioId: sc.id,
+                              });
+                            })
+                          }
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Xiaomi BLE Sensor */}
+                  <div className="space-y-2.5 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                      Xiaomi Kapı/Pencere Sensörü 2 (MCCGQ02HL)
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <input
+                        type="text"
+                        placeholder="Sensör MAC"
+                        value={sensorMac}
+                        onChange={(e) => setSensorMac(e.target.value)}
+                        className="comus-input min-h-[44px]"
+                      />
+                      <input
+                        type="password"
+                        placeholder="32-hex Bindkey"
+                        value={sensorBindkey}
+                        onChange={(e) => setSensorBindkey(e.target.value)}
+                        className="comus-input min-h-[44px]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Ad (Balkon Kapısı)"
+                        value={sensorName}
+                        onChange={(e) => setSensorName(e.target.value)}
+                        className="comus-input min-h-[44px]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy || !selectedUnit.hubMac || sensorMac.length < 12 || sensorBindkey.length < 32}
+                      onClick={() =>
+                        void runAction("Xiaomi sensörü güvenli olarak kaydedildi.", async () => {
+                          await callFn("setXiaomiSensorBindkey", {
+                            propertyId: selectedPropId,
+                            unitId: selectedUnit.id,
+                            sensorMac,
+                            bindkey: sensorBindkey,
+                            sensorName,
+                            location: sensorName,
+                          });
+                          setSensorBindkey("");
+                        })
+                      }
+                      className="comus-btn-ghost min-h-[44px]"
+                    >
+                      Sensörü Eşle
+                    </button>
+                    {bleSensors.length > 0 && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {bleSensors.map((s) => (
+                          <span
+                            key={s.id}
+                            className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                              s.door === "closed"
+                                ? "bg-[#EAF3DE] text-[#3B6D11]"
+                                : "bg-[#F3E3D8] text-[#9C4E24]"
+                            }`}
+                          >
+                            {s.name || s.id}: {s.door} {typeof s.battery === "number" ? `(%${s.battery})` : ""}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: Tasmota 192.168.1.109 Hub, IR Library & Simple Signal Recorder */}
+              {detailTab === "hardware" && (
+                <div className="space-y-4">
+                  <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                      Lerlink ESP32-C3 / Tasmota Hub Eşleme
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <select
+                        value={hubMode}
+                        onChange={(e) => setHubMode(e.target.value as "tasmota" | "purely_firmware")}
+                        className="comus-input min-h-[44px]"
+                      >
+                        <option value="tasmota">Tasmota HTTP / Berry</option>
+                        <option value="purely_firmware">Purely Native Firmware</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={hubMacInput}
+                        onChange={(e) => setHubMacInput(e.target.value)}
+                        placeholder="9C:CC:01:61:56:C4"
+                        className="comus-input min-h-[44px]"
+                      />
+                      <input
+                        type="text"
+                        value={hubIpInput}
+                        onChange={(e) => setHubIpInput(e.target.value)}
+                        placeholder="192.168.1.109"
+                        className="comus-input min-h-[44px]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy || hubMacInput.length < 12}
+                      onClick={() =>
+                        void runAction("Hub birime eşlendi.", async () => {
+                          const res = await callFn<
+                            Record<string, unknown>,
+                            { hubAuthToken: string }
+                          >("registerHubToUnit", {
+                            propertyId: selectedPropId,
+                            unitId: selectedUnit.id,
+                            hubMac: hubMacInput,
+                            deviceName: `${selectedUnit.name} Hub`,
+                            hubMode,
+                            localIp: hubIpInput,
+                          });
+                          setIssuedHubToken(res.hubAuthToken);
+                        })
+                      }
+                      className="comus-btn-primary min-h-[44px]"
+                    >
+                      Hub&apos;ı Birime Eşle
+                    </button>
+                    {issuedHubToken && (
+                      <div className="rounded-lg bg-[#EDE8DE] p-3 text-xs">
+                        <div className="font-semibold text-[#6B6B55]">hubToken (Tasmota purely_config.json):</div>
+                        <code className="mt-1 block break-all">{issuedHubToken}</code>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                      Hazır TV IR Kütüphanesi (17 Tuş)
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <select
+                        value={tvBrandId}
+                        onChange={(e) => setTvBrandId(e.target.value)}
+                        className="comus-input min-h-[44px] flex-1"
+                      >
+                        {TV_BRANDS.map((b) => (
+                          <option key={b.id} value={b.id}>{b.label}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={busy || !selectedUnit.hubMac}
+                        onClick={() =>
+                          void runAction("TV IR kütüphanesi (17 tuş) yüklendi.", async () => {
+                            await callFn("applyTvIrPreset", {
+                              propertyId: selectedPropId,
+                              unitId: selectedUnit.id,
+                              brandId: tvBrandId,
+                            });
+                          })
+                        }
+                        className="comus-btn-primary min-h-[44px]"
+                      >
+                        Kütüphaneyi Uygula
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                      Basit Sinyal Kayıt Ekranı (Kütüphanede Olmayan Kumandalar · {learnedCount} Kayıtlı Tuş)
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <select
+                        value={recCategory}
+                        onChange={(e) => setRecCategory(e.target.value as "tv" | "ac" | "other")}
+                        className="comus-input min-h-[44px]"
+                      >
+                        <option value="tv">TV</option>
+                        <option value="ac">Klima</option>
+                        <option value="other">Diğer</option>
+                      </select>
+                      <input
+                        type="text"
+                        placeholder="Tuş kodu (tv_hdmi1)"
+                        value={recBtnId}
+                        onChange={(e) => setRecBtnId(e.target.value)}
+                        className="comus-input min-h-[44px]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Görünen ad (HDMI 1)"
+                        value={recBtnLabel}
+                        onChange={(e) => setRecBtnLabel(e.target.value)}
+                        className="comus-input min-h-[44px]"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busy || !selectedUnit.hubMac}
+                        onClick={() =>
+                          void runAction(
+                            "Hub sinyal kayıt moduna alındı. Fiziki kumandadan tuşa basın.",
+                            async () => {
+                              await callFn("sendManagerCommand", {
+                                propertyId: selectedPropId,
+                                unitId: selectedUnit.id,
+                                action: {
+                                  type: "ir_learn_start",
+                                  buttonName: recBtnId,
+                                  category: recCategory,
+                                  label: recBtnLabel,
+                                },
+                              });
+                            }
+                          )
+                        }
+                        className="comus-btn-terracotta min-h-[44px]"
+                      >
+                        <Radio className="h-4 w-4" />
+                        <span>Hub&apos;da Sinyal Kaydet</span>
+                      </button>
+
+                      <input
+                        type="text"
+                        placeholder="Protokol"
+                        value={recProto}
+                        onChange={(e) => setRecProto(e.target.value)}
+                        className="comus-input min-h-[44px] w-24"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Hex (0x20DF10EF)"
+                        value={recHex}
+                        onChange={(e) => setRecHex(e.target.value)}
+                        className="comus-input min-h-[44px] flex-1"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy || !selectedUnit.hubMac || !recHex.trim()}
+                        onClick={() =>
+                          void runAction("Özel IR sinyali kaydedildi.", async () => {
+                            await callFn("saveCustomIrCode", {
+                              propertyId: selectedPropId,
+                              unitId: selectedUnit.id,
+                              buttonName: recBtnId,
+                              label: recBtnLabel,
+                              category: recCategory,
+                              protocol: recProto,
+                              bits: 32,
+                              data: recHex.trim(),
+                            });
+                            setRecHex("");
+                          })
+                        }
+                        className="comus-btn-ghost min-h-[44px]"
+                      >
+                        Kaydet
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: Guest QR Window & Per-Unit PWA Customizer */}
+              {detailTab === "pwa_qr" && (
+                <div className="space-y-4">
+                  <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                        Check-In / Check-Out QR Kumanda Erişimi
+                      </div>
+                      {selectedUnit.guestAccess?.active && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void runAction("Kumanda erişimi kilitlendi ve cihazlar kapatıldı.", async () => {
+                              await callFn("revokeGuestAccess", {
+                                propertyId: selectedPropId,
+                                unitId: selectedUnit.id,
+                                powerOffDevices: true,
+                              });
+                              syncUnitLinkToPurelyIstanbulRoom(null, false);
+                            })
+                          }
+                          className="comus-btn-terracotta min-h-[44px]"
+                        >
+                          <Lock className="h-4 w-4" />
+                          <span>Erişimi Hemen Kilitle</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {selectedUnit.guestAccess?.active && selectedUnit.guestAccess.qrUrl && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C0DD97] bg-[#EAF3DE] p-3">
+                        <code className="break-all text-xs">{selectedUnit.guestAccess.qrUrl}</code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(selectedUnit.guestAccess?.qrUrl || "");
+                            setCopiedUrl(true);
+                            setTimeout(() => setCopiedUrl(false), 1800);
+                          }}
+                          className="comus-btn-primary min-h-[44px]"
+                        >
+                          {copiedUrl ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                          <span>{copiedUrl ? "Kopyalandı" : "Kopyala"}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        placeholder="Misafir Adı Soyadı"
+                        value={guestName}
+                        onChange={(e) => setGuestName(e.target.value)}
+                        className="comus-input min-h-[44px]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Rezervasyon Kodu"
+                        value={reservationCode}
+                        onChange={(e) => setReservationCode(e.target.value)}
+                        className="comus-input min-h-[44px]"
+                      />
+                      <input
+                        type="datetime-local"
+                        value={checkInLocal}
+                        onChange={(e) => setCheckInLocal(e.target.value)}
+                        className="comus-input min-h-[44px]"
+                      />
+                      <input
+                        type="datetime-local"
+                        value={checkOutLocal}
+                        onChange={(e) => setCheckOutLocal(e.target.value)}
+                        className="comus-input min-h-[44px]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy || !selectedUnit.hubMac}
+                      onClick={() =>
+                        void runAction("QR kumanda erişimi oluşturuldu ve odaya bağlandı.", async () => {
+                          const res = await callFn<
+                            Record<string, unknown>,
+                            { qrUrl: string }
+                          >("issueGuestAccess", {
+                            propertyId: selectedPropId,
+                            unitId: selectedUnit.id,
+                            guestName: guestName.trim() || "Misafir",
+                            reservationCode: reservationCode.trim() || "PURELY",
+                            checkInIso: new Date(checkInLocal).toISOString(),
+                            checkOutIso: new Date(checkOutLocal).toISOString(),
+                          });
+                          syncUnitLinkToPurelyIstanbulRoom(res.qrUrl, true);
+                        })
+                      }
+                      className="comus-btn-primary min-h-[44px]"
+                    >
+                      QR Oturumu Oluştur &amp; Odaya Aktifleştir
+                    </button>
+                  </div>
+
+                  {/* Per-Unit PWA Appearance & Restrictions */}
+                  <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                      Birim Bazlı Misafir PWA Sınırları &amp; Görünüm
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        value={editPwa.hotelTitle}
+                        onChange={(e) => setEditPwa({ ...editPwa, hotelTitle: e.target.value })}
+                        placeholder="PWA Başlığı"
+                        className="comus-input min-h-[44px]"
+                      />
+                      <select
+                        value={editPwa.cityName}
+                        onChange={(e) => {
+                          const c = CITY_PRESETS.find((x) => x.name === e.target.value);
+                          if (c) {
+                            setEditPwa({ ...editPwa, cityName: c.name, latitude: c.lat, longitude: c.lon });
+                          }
+                        }}
+                        className="comus-input min-h-[44px]"
+                      >
+                        {CITY_PRESETS.map((c) => (
+                          <option key={c.name} value={c.name}>Hava Durumu: {c.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <ToggleLine
+                      label="Canlı Hava Durumu Kartı"
+                      checked={editPwa.showWeather}
+                      onChange={(v) => setEditPwa({ ...editPwa, showWeather: v })}
+                    />
+                    <ToggleLine
+                      label="Ortam Sıcaklık & Nem Kartı"
+                      checked={editPwa.showClimateCard}
+                      onChange={(v) => setEditPwa({ ...editPwa, showClimateCard: v })}
+                    />
+                    <ToggleLine
+                      label="Check-Out Geri Sayım Kartı"
+                      checked={editPwa.showCheckoutCard}
+                      onChange={(v) => setEditPwa({ ...editPwa, showCheckoutCard: v })}
+                    />
+                    <ToggleLine
+                      label="TV Kumanda Sekmesi Aktif"
+                      checked={editPwa.enableTvTab}
+                      onChange={(v) => setEditPwa({ ...editPwa, enableTvTab: v })}
+                    />
+                    <ToggleLine
+                      label="Klima Kumanda Sekmesi Aktif"
+                      checked={editPwa.enableAcTab}
+                      onChange={(v) => setEditPwa({ ...editPwa, enableAcTab: v })}
+                    />
+
+                    <button
+                      type="button"
+                      disabled={busy || (!editPwa.enableTvTab && !editPwa.enableAcTab)}
+                      onClick={() =>
+                        void runAction("Misafir PWA sınırları kaydedildi.", async () => {
+                          await callFn("updateUnitPwaConfig", {
+                            propertyId: selectedPropId,
+                            unitId: selectedUnit.id,
+                            pwaConfig: editPwa,
+                          });
+                        })
+                      }
+                      className="comus-btn-primary min-h-[44px] w-full"
+                    >
+                      PWA Arayüz Sınırlarını Kaydet
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ToggleLine({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-xs sm:text-sm text-[#2C2C1A]">{label}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+          checked ? "bg-[#3B6D11]" : "bg-[#C8C4B0]"
+        }`}
+      >
+        <span
+          className={`inline-block h-5 w-5 rounded-full bg-[#FFFCFA] shadow transition-transform ${
+            checked ? "translate-x-6" : "translate-x-1"
+          }`}
+        />
+      </button>
+    </div>
+  );
+}
+
+function toLocalInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}

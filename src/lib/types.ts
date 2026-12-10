@@ -25,6 +25,17 @@ export interface HotelWhatsAppTemplate {
   updatedAt?: string;
 }
 
+export interface RoomRemoteHubLink {
+  enabled: boolean;
+  propertyId: string;
+  unitId: string;
+  hubMac: string;
+  hubMode?: 'tasmota' | 'purely_firmware';
+  localIp?: string;
+  activeQrUrl?: string;
+  checkOutAtIso?: string;
+}
+
 export interface Room {
   id: string;
   number: string;
@@ -32,6 +43,8 @@ export interface Room {
   floor: string;
   wifiSsid: string;
   wifiPass: string;
+  /** PurelyRemoteHub IoT IR Hub + Xiaomi BLE + QR Kumanda bağlantısı */
+  remoteHub?: RoomRemoteHubLink;
   /** Birim bazlı konum bilgisi (PMC şirketlerinin farklı konumlardaki daireleri için) */
   locationAddress?: string;
   mapsUrl?: string;

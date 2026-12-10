@@ -42,6 +42,46 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  - variable: NEXT_PUBLIC_PURELY_REMOTE_API_KEY
+    value: AIzaSyCynY31uy2tPyYKVM_FOr2vDBychTwt7A8
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_PURELY_REMOTE_PROJECT_ID
+    value: purely-remote-hub
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_PURELY_REMOTE_AUTH_DOMAIN
+    value: purely-remote-hub.firebaseapp.com
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_PURELY_REMOTE_STORAGE_BUCKET
+    value: purely-remote-hub.firebasestorage.app
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_PURELY_REMOTE_MESSAGING_SENDER_ID
+    value: "198612834010"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_PURELY_REMOTE_APP_ID
+    value: "1:198612834010:web:983de4e60341efbd51b7e3"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_PURELY_REMOTE_REGION
+    value: europe-west3
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_PURELY_REMOTE_PWA_URL
+    value: https://purely-remote-hub.web.app
+    availability:
+      - BUILD
+      - RUNTIME
   - variable: FIREBASE_ADMIN_PROJECT_ID
     value: xenios-prod-c55cd
     availability:

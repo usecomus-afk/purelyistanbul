@@ -6,7 +6,16 @@ import { getT, detectBrowserLanguage } from '@/lib/i18n';
 import { LayoutGrid } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 
-type TabId = 'services' | 'experiences' | 'categories' | 'ai' | 'practical' | 'invest';
+type TabId = 'services' | 'remote' | 'experiences' | 'categories' | 'ai' | 'practical' | 'invest';
+
+const REMOTE_TAB_LABELS: Record<Language, string> = {
+  tr: 'Kumanda',
+  en: 'Remote',
+  de: 'Steuerung',
+  fr: 'Télécom.',
+  ru: 'Пульт',
+  ar: 'التحكم',
+};
 
 interface GuestTabBarProps {
   activeTab?: TabId;
@@ -128,6 +137,29 @@ function LuxurySpiralIcon({ active }: { active: boolean }) {
 }
 
 /**
+ * Minimalist Luxury Outline Remote Control SVG Icon for TV & AC tab ("Kumanda")
+ */
+function LuxuryRemoteControlIcon({ active }: { active: boolean }) {
+  const strokeColor = active ? "#A67C46" : "currentColor";
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className="w-[22px] h-[22px]"
+      aria-hidden="true"
+    >
+      <rect x="7" y="2.5" width="10" height="19" rx="3" stroke={strokeColor} strokeWidth="1.5" />
+      <circle cx="12" cy="7.2" r="1.4" stroke={strokeColor} strokeWidth="1.35" />
+      <path d="M10.1 12h3.8" stroke={strokeColor} strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M12 10.1v3.8" stroke={strokeColor} strokeWidth="1.4" strokeLinecap="round" />
+      <circle cx="10.2" cy="17.2" r="0.85" fill={strokeColor} />
+      <circle cx="13.8" cy="17.2" r="0.85" fill={strokeColor} />
+    </svg>
+  );
+}
+
+/**
  * Clean Circular Info '(i)' SVG Icon for Guide matching reference bottom bar
  */
 function LuxuryGuideInfoIcon({ active }: { active: boolean }) {
@@ -204,8 +236,9 @@ export function GuestTabBar({
 
   const t = getT(currentLang);
 
-  const tabs: { id: TabId; label: string; iconType: 'hotel' | 'grid' | 'spiral' | 'guide' }[] = [
+  const tabs: { id: TabId; label: string; iconType: 'hotel' | 'remote' | 'grid' | 'spiral' | 'guide' }[] = [
     { id: 'services', label: t.tabs.services || 'Stay', iconType: 'hotel' },
+    { id: 'remote', label: REMOTE_TAB_LABELS[currentLang] || 'Remote', iconType: 'remote' },
     { id: 'categories', label: t.tabs.categories || 'İstanbul', iconType: 'grid' },
     { id: 'ai', label: t.tabs.aiGuide || 'Comus', iconType: 'spiral' },
     { id: 'practical', label: t.tabs.practical || 'Guide', iconType: 'guide' }
@@ -271,7 +304,7 @@ export function GuestTabBar({
               key={tab.id}
               type="button"
               onClick={() => handleTabClick(tab.id)}
-              className={`flex flex-col items-center justify-center py-0.5 px-3 rounded-2xl transition-all relative cursor-pointer active:scale-95 ${
+              className={`flex flex-col items-center justify-center min-h-[44px] py-0.5 px-1.5 sm:px-3 rounded-2xl transition-all relative cursor-pointer active:scale-95 ${
                 isComusTrigger
                   ? 'text-[#8B6220] font-bold'
                   : isActive
@@ -295,6 +328,7 @@ export function GuestTabBar({
                   />
                 )}
                 {tab.iconType === 'hotel' && <LuxuryHotelBuildingIcon active={isActive} />}
+                {tab.iconType === 'remote' && <LuxuryRemoteControlIcon active={isActive} />}
                 {tab.iconType === 'grid' && <LayoutGrid className="w-[21px] h-[21px] stroke-[1.55]" />}
                 {tab.iconType === 'spiral' && <LuxurySpiralIcon active={isActive} />}
                 {tab.iconType === 'guide' && <LuxuryGuideInfoIcon active={isActive} />}
