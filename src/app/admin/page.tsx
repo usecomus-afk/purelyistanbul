@@ -43,6 +43,7 @@ import { SupplierAdminPanel } from "@/components/cockpit/supplier-admin-panel";
 import { B2BMirofishAgentPanel } from "@/components/cockpit/b2b-mirofish-agent-panel";
 import { PropertyAdminPanel } from "@/components/cockpit/property-admin-panel";
 import { HotelAdminPanel } from "@/components/cockpit/hotel-admin-panel";
+import { PurelyRemoteHubPanel } from "@/components/cockpit/purely-remote-hub-panel";
 import { PartnerApplicationsPanel } from "@/components/cockpit/partner-applications-panel";
 import { Admin2FASetupModal } from "@/components/dashboard/admin-2fa-setup-modal";
 import { AdminSecurityPanel } from "@/components/dashboard/admin-security-panel";
@@ -91,6 +92,7 @@ import {
   Percent,
   Wallet,
   Bot,
+  Radio,
 } from "lucide-react";
 
 type DashboardTab =
@@ -102,6 +104,7 @@ type DashboardTab =
   | "suppliers"
   | "properties"
   | "hotels"
+  | "remote-hub"
   | "payments"
   | "reports"
   | "security";
@@ -1293,6 +1296,13 @@ export default function AdminPage() {
       sublabel: "Otel, Oda, Wi-Fi & QR Kodlar",
       icon: HotelIcon,
       count: hotels.length,
+    },
+    {
+      id: "remote-hub",
+      label: "PurelyRemoteHub",
+      shortLabel: "RemoteHub",
+      sublabel: "Hub Sıcaklık/Nem, Klima, TV & Senaryo",
+      icon: Radio,
     },
     {
       id: "payments",
@@ -3260,6 +3270,10 @@ export default function AdminPage() {
 
               <HotelAdminPanel />
             </div>
+          )}
+
+          {activeTab === "remote-hub" && (
+            <PurelyRemoteHubPanel hotels={hotels} />
           )}
 
           {/* =========================================================

@@ -24,6 +24,7 @@ import { LuxuryCategoryIcon } from '@/components/guest/luxury-category-icon';
 import { ExperienceCard } from '@/components/guest/experience-card';
 import { ExperienceDetailModal } from '@/components/guest/experience-detail-modal';
 import { GuestTabBar } from '@/components/guest/guest-tab-bar';
+import { GuestRemoteTab } from '@/components/guest/guest-remote-tab';
 import { TransitModal } from '@/components/guest/transit-modal';
 import { VirtualPosModal } from '@/components/guest/virtual-pos-modal';
 import { AiChatDrawer } from '@/components/guest/ai-chat-drawer';
@@ -82,7 +83,7 @@ export function GuestConciergeView({ initialHotelId, initialRoomId }: GuestConci
   const [activeHotelId, setActiveHotelId] = useState(() => initialHotelId || XeniosStore.getActiveHotelId());
   const [activeRoomNumber, setActiveRoomNumber] = useState(() => initialRoomId || XeniosStore.getActiveRoomId());
   const [lang, setLang] = useState<Language>('en');
-  const [activeTab, setActiveTab] = useState<'services' | 'experiences' | 'categories' | 'ai' | 'practical' | 'invest'>('services');
+  const [activeTab, setActiveTab] = useState<'services' | 'remote' | 'experiences' | 'categories' | 'ai' | 'practical' | 'invest'>('services');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -229,7 +230,7 @@ export function GuestConciergeView({ initialHotelId, initialRoomId }: GuestConci
       if (districtParam) {
         setUrlDistrictOverride(districtParam);
       }
-      if (tabParam && ['services', 'experiences', 'categories', 'ai', 'practical', 'invest'].includes(tabParam)) {
+      if (tabParam && ['services', 'remote', 'experiences', 'categories', 'ai', 'practical', 'invest'].includes(tabParam)) {
         closeAllModals();
         if (tabParam === 'ai') {
           setIsAiOpen(true);
@@ -482,6 +483,17 @@ export function GuestConciergeView({ initialHotelId, initialRoomId }: GuestConci
           {activeTab === 'services' && (
             <div className="w-full max-w-full box-border">
               <InRoomServices
+                hotel={currentHotel}
+                roomNumber={activeRoomNumber}
+                lang={lang}
+              />
+            </div>
+          )}
+
+          {/* TAB 1.5: In-Room Smart TV & AC Remote (PurelyRemoteHub) */}
+          {activeTab === 'remote' && (
+            <div className="w-full max-w-full box-border">
+              <GuestRemoteTab
                 hotel={currentHotel}
                 roomNumber={activeRoomNumber}
                 lang={lang}
