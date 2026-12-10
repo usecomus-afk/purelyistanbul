@@ -103,6 +103,17 @@ export function LuxuryPortalIcon({
           </g>
         );
 
+      case "remote-hub":
+        return (
+          <g>
+            <rect x="7" y="3.2" width="10" height="17.6" rx="2.6" fill={softFill} />
+            <circle cx="12" cy="7.6" r="1.4" />
+            <path d="M10.2 12H13.8M12 10.2V13.8" />
+            <circle cx="10.3" cy="17" r="0.8" fill={strokeColor} stroke="none" />
+            <circle cx="13.7" cy="17" r="0.8" fill={strokeColor} stroke="none" />
+          </g>
+        );
+
       case "login-crest":
       default:
         return (

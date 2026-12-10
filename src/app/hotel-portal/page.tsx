@@ -106,8 +106,35 @@ export default function HotelPortalDashboard() {
   ];
 
   return (
-    <div className="h-full flex-1 flex flex-col justify-between overflow-hidden">
-      <div className="grid grid-cols-2 grid-rows-4 gap-3 sm:gap-3.5 h-full flex-1">
+    <div className="flex-1 flex flex-col gap-3 sm:gap-3.5 pb-2">
+      {/* Featured Full-Width PurelyRemoteHub IoT Control Tile */}
+      <Link
+        href="/hotel-portal/remote-hub"
+        className="luxury-service-card px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-3 group relative cursor-pointer select-none shrink-0"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="shrink-0 flex items-center justify-center group-hover:scale-[1.06] transition-transform duration-300">
+            <LuxuryPortalIcon id="remote-hub" className="w-12 h-12 sm:w-14 sm:h-14" />
+          </div>
+          <div className="min-w-0 text-left">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-widest text-[#3B6D11]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#3B6D11]" />
+              IoT · TV &amp; Klima · Sensör
+            </span>
+            <span className="font-luxury-sans text-[15px] sm:text-[16px] font-bold tracking-[-0.01em] text-[#141414] leading-tight block truncate">
+              PurelyRemoteHub
+            </span>
+            <span className="font-luxury-sans text-[11.5px] text-[#5C4938] block truncate">
+              Canlı sıcaklık/nem, klima &amp; TV kumanda, senaryo ve kısıtlar
+            </span>
+          </div>
+        </div>
+        <span className="shrink-0 px-2.5 py-1 rounded-full bg-[#EAF3DE] border border-[#C0DD97] text-[#3B6D11] text-[11px] font-semibold">
+          Yönet →
+        </span>
+      </Link>
+
+      <div className="grid grid-cols-2 auto-rows-[minmax(122px,1fr)] gap-3 sm:gap-3.5 flex-1">
         {modules.map((mod) => (
           <Link
             key={mod.id}
@@ -122,7 +149,7 @@ export default function HotelPortalDashboard() {
             )}
 
             <div className="shrink-0 flex items-center justify-center group-hover:scale-[1.06] transition-transform duration-300 relative">
-              <LuxuryPortalIcon id={mod.id} className="w-[78px] h-[78px] sm:w-24 sm:h-24" />
+              <LuxuryPortalIcon id={mod.id} className="w-[68px] h-[68px] sm:w-20 sm:h-20" />
             </div>
 
             <div className="w-full px-1">

@@ -224,7 +224,7 @@ export default function HotelPortalLayout({
           className={`relative z-10 flex-1 w-full max-w-4xl mx-auto ${
             isSubPage
               ? 'p-3.5 sm:p-6 space-y-5 overflow-y-auto pb-[max(2rem,calc(env(safe-area-inset-bottom,0px)+1rem))]'
-              : 'px-3.5 sm:px-4 pt-1 pb-[max(1.25rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] overflow-hidden touch-none flex flex-col min-h-0'
+              : 'px-3.5 sm:px-4 pt-1 pb-[max(1.25rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] overflow-y-auto [-webkit-overflow-scrolling:touch] flex flex-col min-h-0'
           }`}
         >
           {children}
