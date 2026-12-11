@@ -591,12 +591,26 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
       try {
         const fn = httpsCallable<
           Record<string, unknown>,
-          { wasClamped?: boolean; clampReasons?: string[] }
+          {
+            wasClamped?: boolean;
+            clampReasons?: string[];
+            hubAcked?: boolean;
+            roundtripMs?: number | null;
+          }
         >(getPurelyRemoteGuestFunctions(), "sendGuestRemoteCommand");
         const { data } = await fn(payload);
         if (data?.wasClamped && data.clampReasons?.length) {
           showBanner(data.clampReasons[0], false);
           toast.info(data.clampReasons[0]);
+        } else if (data?.hubAcked === false) {
+          const warn = isTrRef.current
+            ? "Hub yanıt vermedi — tekrar deneyin"
+            : "Hub did not respond — please retry";
+          showBanner(warn, true);
+          toast.error(warn);
+        } else if (data?.hubAcked === true && feedbackText) {
+          const ms = typeof data.roundtripMs === "number" ? ` · ${data.roundtripMs} ms` : "";
+          showBanner(`✓ ${feedbackText}${ms}`, false);
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Komut gönderilemedi.";
