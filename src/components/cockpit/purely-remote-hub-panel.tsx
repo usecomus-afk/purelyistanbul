@@ -259,7 +259,102 @@ interface RemoteBleSensor {
   light?: "bright" | "dark" | null;
   battery?: number | null;
   rssi?: number | null;
+  lastSeen?: Timestamp | null;
   lastDoorChangeAt?: Timestamp | null;
+}
+
+interface BleSignalHealth {
+  level: 0 | 1 | 2 | 3 | 4;
+  label: string;
+  range: string;
+  tone: "good" | "warn" | "danger";
+  stale: boolean;
+  ageLabel: string | null;
+}
+
+function getBleSignalHealth(
+  rssi?: number | null,
+  lastSeen?: Timestamp | null
+): BleSignalHealth {
+  let ageSec: number | null = null;
+  if (lastSeen && typeof lastSeen.toMillis === "function") {
+    ageSec = Math.max(0, Math.round((Date.now() - lastSeen.toMillis()) / 1000));
+  }
+  const ageLabel =
+    ageSec === null
+      ? null
+      : ageSec < 60
+        ? `${ageSec} sn önce`
+        : ageSec < 3600
+          ? `${Math.floor(ageSec / 60)} dk önce`
+          : `${Math.floor(ageSec / 3600)} sa önce`;
+
+  if (ageSec !== null && ageSec > 300) {
+    return {
+      level: 0,
+      label: "Sinyal Yok",
+      range: "Menzil dışı / Kopuk",
+      tone: "danger",
+      stale: true,
+      ageLabel,
+    };
+  }
+  if (typeof rssi !== "number") {
+    return {
+      level: 0,
+      label: "Ölçüm Bekleniyor",
+      range: "—",
+      tone: "warn",
+      stale: false,
+      ageLabel,
+    };
+  }
+  if (rssi >= -55) {
+    return { level: 4, label: "Mükemmel", range: "~0–2 m", tone: "good", stale: false, ageLabel };
+  }
+  if (rssi >= -68) {
+    return { level: 3, label: "Çok İyi", range: "~2–5 m", tone: "good", stale: false, ageLabel };
+  }
+  if (rssi >= -78) {
+    return { level: 2, label: "Orta", range: "~5–9 m", tone: "warn", stale: false, ageLabel };
+  }
+  if (rssi >= -88) {
+    return { level: 1, label: "Zayıf", range: "~9–14 m", tone: "warn", stale: false, ageLabel };
+  }
+  return {
+    level: 0,
+    label: "Menzil Dışı",
+    range: ">14 m · Yaklaştırın",
+    tone: "danger",
+    stale: false,
+    ageLabel,
+  };
+}
+
+function SignalBars({
+  level,
+  tone,
+}: {
+  level: 0 | 1 | 2 | 3 | 4;
+  tone: "good" | "warn" | "danger";
+}) {
+  const activeColor =
+    tone === "good"
+      ? "bg-[#3B6D11]"
+      : tone === "warn"
+        ? "bg-[#C1622F]"
+        : "bg-[#B91C1C]";
+  return (
+    <span className="inline-flex items-end gap-[2px] h-3 shrink-0" aria-hidden="true">
+      {[1, 2, 3, 4].map((bar) => (
+        <span
+          key={bar}
+          className={`w-[3px] rounded-xs ${bar <= level ? activeColor : "bg-[#D4CEBE]"}`}
+          style={{ height: `${bar * 25}%` }}
+        />
+      ))}
+    </span>
+  );
 }
 
 const BLE_SENSOR_ROLES: { id: BleSensorRole; label: string; badge: string; defaultName: string }[] = [
@@ -1271,6 +1366,15 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                               {isEntrance && lastTime && (
                                 <span className="opacity-75">· {lastTime}</span>
                               )}
+                              {typeof s.rssi === "number" && (() => {
+                                const h = getBleSignalHealth(s.rssi);
+                                return (
+                                  <span className="ml-0.5 inline-flex items-center gap-1 opacity-85">
+                                    <SignalBars level={h.level} tone={h.tone} />
+                                    <span className="text-[10px]">{h.range}</span>
+                                  </span>
+                                );
+                              })()}
                             </span>
                           );
                         })}
@@ -1452,36 +1556,49 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                     </div>
                   </div>
                   <div className="comus-hairline-cell !p-3">
-                    <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Bağlantı</div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Bağlantı &amp; Menzil</div>
                     {(() => {
                       const hubOnline = Boolean(selectedUnit.hubMac && liveHubDoc?.online);
-                      const sensorOnline = Boolean(hubOnline && bleSensors.length > 0);
+                      const primarySensor = bleSensors[0] ?? null;
+                      const health = primarySensor
+                        ? getBleSignalHealth(primarySensor.rssi, primarySensor.lastSeen)
+                        : null;
+                      const sensorOnline = Boolean(hubOnline && primarySensor && health && !health.stale);
                       return (
-                        <div className="mt-1 space-y-0.5 text-xs font-semibold">
+                        <div className="mt-1 space-y-1 text-xs font-semibold">
                           <div className={`flex items-center gap-1.5 ${hubOnline ? "text-[#3B6D11]" : "text-[#9C4E24]"}`}>
                             <span
                               className={`h-2 w-2 shrink-0 rounded-full ${hubOnline ? "bg-[#3B6D11]" : "bg-[#9C4E24]"}`}
                             />
-                            <span>{hubOnline ? "Hub Online" : "Hub Offline"}</span>
-                          </div>
-                          <div
-                            className={`flex items-center gap-1.5 ${
-                              sensorOnline ? "text-[#3B6D11]" : "text-[#6B6B55]"
-                            }`}
-                          >
-                            <span
-                              className={`h-2 w-2 shrink-0 rounded-full ${
-                                sensorOnline ? "bg-[#3B6D11]" : "bg-[#B8B2A0]"
-                              }`}
-                            />
-                            <span>
-                              {bleSensors.length === 0
-                                ? "Sensör Yok"
-                                : sensorOnline
-                                  ? `Sensör Online${bleSensors.length > 1 ? ` (${bleSensors.length})` : ""}`
-                                  : "Sensör Offline"}
+                            <span className="truncate">
+                              {hubOnline
+                                ? `Hub Online${typeof liveHubDoc?.rssi === "number" ? ` · ${liveHubDoc.rssi} dBm` : ""}`
+                                : "Hub Offline"}
                             </span>
                           </div>
+                          {!primarySensor || !health ? (
+                            <div className="flex items-center gap-1.5 text-[#6B6B55]">
+                              <span className="h-2 w-2 shrink-0 rounded-full bg-[#B8B2A0]" />
+                              <span>Sensör Yok</span>
+                            </div>
+                          ) : (
+                            <div
+                              className={`flex items-center gap-1.5 ${
+                                health.tone === "good"
+                                  ? "text-[#3B6D11]"
+                                  : health.tone === "warn"
+                                    ? "text-[#9C4E24]"
+                                    : "text-[#B91C1C]"
+                              }`}
+                            >
+                              <SignalBars level={health.level} tone={health.tone} />
+                              <span className="truncate">
+                                {sensorOnline
+                                  ? `Sensör ${health.label} (${health.range})`
+                                  : `Sensör ${health.label}`}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       );
                     })()}
@@ -2037,8 +2154,20 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                   )}
                                   {lastTime && <span>· Son hareket {lastTime}</span>}
                                   {typeof s.battery === "number" && <span>· Pil %{s.battery}</span>}
-                                  {typeof s.rssi === "number" && <span>· {s.rssi} dBm</span>}
                                 </div>
+                                {(() => {
+                                  const h = getBleSignalHealth(s.rssi, s.lastSeen);
+                                  return (
+                                    <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] opacity-95">
+                                      <SignalBars level={h.level} tone={h.tone} />
+                                      <span className="font-semibold">
+                                        BLE {h.label} ({h.range})
+                                      </span>
+                                      {typeof s.rssi === "number" && <span>· {s.rssi} dBm</span>}
+                                      {h.ageLabel && <span>· {h.ageLabel}</span>}
+                                    </div>
+                                  );
+                                })()}
                               </div>
                               <button
                                 type="button"
