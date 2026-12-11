@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   onAuthStateChanged,
   signInWithCustomToken,
@@ -26,6 +26,7 @@ import {
   DoorClosed,
   DoorOpen,
   Droplets,
+  ExternalLink,
   Link2,
   Loader2,
   Lock,
@@ -261,6 +262,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
 
   const [detailTab, setDetailTab] = useState<DetailTab>("autonomy");
   const [busy, setBusy] = useState(false);
+  const unitPanelRef = useRef<HTMLDivElement | null>(null);
 
   const [newPropName, setNewPropName] = useState("");
   const [newUnitName, setNewUnitName] = useState("");
@@ -488,6 +490,67 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
     }
   };
 
+  const selectOrCreateHotelRoomUnit = async (room: {
+    id: string;
+    number: string;
+    type?: string;
+  }) => {
+    if (!selectedPropId) {
+      toast.error("Önce yukarıdan bir mülk seçin veya ekleyin.");
+      return;
+    }
+    const normNum = room.number.trim().toLowerCase();
+    const existing = units.find(
+      (u) => u.roomNumber.trim().toLowerCase() === normNum
+    );
+    setLinkRoomId(room.id);
+    if (existing) {
+      setSelectedUnitId(existing.id);
+      unitPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    await runAction(`Oda ${room.number} birimi oluşturuldu ve seçildi.`, async () => {
+      const ref = await addDoc(
+        collection(getPurelyRemoteDb(), "properties", selectedPropId, "units"),
+        {
+          name: room.type?.trim() || `Oda ${room.number}`,
+          roomNumber: room.number.trim(),
+          hubMac: null,
+          hvacConfig: {
+            vendor: "Daikin",
+            minTempC: 20,
+            maxTempC: 26,
+            allowedModes: ["off", "cool", "heat", "dry", "auto"],
+            maxFanSpeed: "high",
+            allowTurbo: false,
+            power: false,
+            targetTempC: 24,
+            mode: "off",
+            fanSpeed: "auto",
+          },
+          tvConfig: { brand: "LG TV", power: false, learnedButtons: [] },
+          autonomy: {
+            doorOpenAutoOffEnabled: true,
+            doorOpenDelaySec: 120,
+            welcomeModeEnabled: true,
+            welcomeTargetTempC: 23,
+            welcomeMode: "cool",
+            welcomeLeadMinutes: 30,
+            unoccupiedAutoOffEnabled: true,
+            unoccupiedTimeoutMinutes: 45,
+            checkoutAutoPowerOff: true,
+          },
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }
+      );
+      setSelectedUnitId(ref.id);
+      setTimeout(() => {
+        unitPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 150);
+    });
+  };
+
   /**
    * Links the selected PurelyRemoteHub unit (and its live QR URL) directly onto
    * the chosen PurelyIstanbul Hotel Room so the guest's existing QR opens Kumanda immediately.
@@ -635,69 +698,74 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
       </div>
 
       {/* Property Bar */}
-      <div className="comus-card flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {properties.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => setSelectedPropId(p.id)}
-              className={`min-h-[44px] rounded-lg border px-3.5 text-xs font-medium transition ${
-                p.id === selectedPropId
-                  ? "border-[#C0DD97] bg-[#EAF3DE] text-[#3B6D11]"
-                  : "border-[#C8C4B0] bg-[#F6F1E8] text-[#6B6B55]"
-              }`}
-            >
-              <Building2 className="mr-1.5 inline h-3.5 w-3.5" />
-              {p.name}
-            </button>
-          ))}
+      <div className="comus-card space-y-3">
+        <div className="text-[10px] font-semibold uppercase tracking-widest text-[#6B6B55]">
+          1. Mülk / Tesis Seçimi (Odalar aşağıda listelenir)
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {properties.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setSelectedPropId(p.id)}
+                className={`min-h-[44px] rounded-lg border px-3.5 text-xs font-medium transition ${
+                  p.id === selectedPropId
+                    ? "border-[#C0DD97] bg-[#EAF3DE] text-[#3B6D11]"
+                    : "border-[#C8C4B0] bg-[#F6F1E8] text-[#6B6B55]"
+                }`}
+              >
+                <Building2 className="mr-1.5 inline h-3.5 w-3.5" />
+                {p.name}
+              </button>
+            ))}
+          </div>
 
-        <form
-          className="flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!newPropName.trim()) return;
-            void runAction("Yeni mülk eklendi.", async () => {
-              const ref = await addDoc(collection(getPurelyRemoteDb(), "properties"), {
-                name: newPropName.trim(),
-                timezone: "Europe/Istanbul",
-                ownerUid: user.uid,
-                managerUids: [],
-                pmsProvider: "none",
-                defaultPolicies: {
-                  minTempC: 20,
-                  maxTempC: 26,
-                  doorOpenAutoOffEnabled: true,
-                  doorOpenDelaySec: 120,
-                  welcomeModeEnabled: true,
-                  welcomeTargetTempC: 23,
-                  welcomeLeadMinutes: 30,
-                  unoccupiedAutoOffEnabled: true,
-                  unoccupiedTimeoutMinutes: 45,
-                  checkoutAutoPowerOff: true,
-                },
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!newPropName.trim()) return;
+              void runAction("Yeni mülk eklendi.", async () => {
+                const ref = await addDoc(collection(getPurelyRemoteDb(), "properties"), {
+                  name: newPropName.trim(),
+                  timezone: "Europe/Istanbul",
+                  ownerUid: user.uid,
+                  managerUids: [],
+                  pmsProvider: "none",
+                  defaultPolicies: {
+                    minTempC: 20,
+                    maxTempC: 26,
+                    doorOpenAutoOffEnabled: true,
+                    doorOpenDelaySec: 120,
+                    welcomeModeEnabled: true,
+                    welcomeTargetTempC: 23,
+                    welcomeLeadMinutes: 30,
+                    unoccupiedAutoOffEnabled: true,
+                    unoccupiedTimeoutMinutes: 45,
+                    checkoutAutoPowerOff: true,
+                  },
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+                setSelectedPropId(ref.id);
+                setNewPropName("");
               });
-              setSelectedPropId(ref.id);
-              setNewPropName("");
-            });
-          }}
-        >
-          <input
-            type="text"
-            placeholder="Yeni mülk adı…"
-            value={newPropName}
-            onChange={(e) => setNewPropName(e.target.value)}
-            className="comus-input min-h-[44px] w-44"
-          />
-          <button type="submit" disabled={busy || !newPropName.trim()} className="comus-btn-primary min-h-[44px]">
-            <Plus className="h-4 w-4" />
-            <span>Mülk Ekle</span>
-          </button>
-        </form>
+            }}
+          >
+            <input
+              type="text"
+              placeholder="Yeni mülk adı…"
+              value={newPropName}
+              onChange={(e) => setNewPropName(e.target.value)}
+              className="comus-input min-h-[44px] w-44"
+            />
+            <button type="submit" disabled={busy || !newPropName.trim()} className="comus-btn-primary min-h-[44px]">
+              <Plus className="h-4 w-4" />
+              <span>Mülk Ekle</span>
+            </button>
+          </form>
+        </div>
       </div>
 
       {/* Property-Wide & Unit Real Energy + Cost Savings Card */}
@@ -812,8 +880,43 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
         {/* Units Live Telemetry List */}
         <div className="comus-card space-y-3 lg:col-span-4">
           <div className="text-[10px] font-semibold uppercase tracking-widest text-[#6B6B55]">
-            Birimler · Canlı Hub Durumu ({units.length})
+            2. Birim Seçimi · Canlı Hub Durumu ({units.length})
           </div>
+
+          {/* All PurelyIstanbul Hotel Rooms — 1-Tap Selectable Chips */}
+          {selectedPropId && targetHotel && targetHotel.rooms && targetHotel.rooms.length > 0 && (
+            <div className="rounded-xl border border-[#C0DD97]/80 bg-[#EAF3DE]/45 p-3 space-y-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
+                {targetHotel.name} — Tüm Odalar (Seçmek için dokunun)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {targetHotel.rooms.map((r) => {
+                  const matched = units.find(
+                    (u) => u.roomNumber.trim().toLowerCase() === r.number.trim().toLowerCase()
+                  );
+                  const isSelected = Boolean(matched && matched.id === selectedUnit?.id);
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void selectOrCreateHotelRoomUnit(r)}
+                      className={`min-h-[40px] rounded-lg border px-2.5 text-xs font-semibold transition ${
+                        isSelected
+                          ? "border-[#3B6D11] bg-[#3B6D11] text-white"
+                          : matched
+                            ? "border-[#C0DD97] bg-[#FFFCFA] text-[#3B6D11] hover:bg-[#EAF3DE]"
+                            : "border-[#C8C4B0] bg-[#F6F1E8] text-[#6B6B55] hover:bg-[#FFFCFA]"
+                      }`}
+                    >
+                      Oda {r.number}
+                      {matched?.guestAccess?.active ? " ●" : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {selectedPropId && (
             <form
@@ -898,7 +1001,14 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                   <button
                     key={u.id}
                     type="button"
-                    onClick={() => setSelectedUnitId(u.id)}
+                    onClick={() => {
+                      setSelectedUnitId(u.id);
+                      const matchingRoom = targetHotel?.rooms?.find(
+                        (r) => r.number.trim().toLowerCase() === u.roomNumber.trim().toLowerCase()
+                      );
+                      if (matchingRoom) setLinkRoomId(matchingRoom.id);
+                      unitPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }}
                     className={`w-full rounded-xl border p-3.5 text-left transition ${
                       active
                         ? "border-[#C0DD97] bg-[#EAF3DE]/80"
@@ -979,7 +1089,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
         </div>
 
         {/* Selected Unit Management Panel */}
-        <div className="comus-card space-y-5 lg:col-span-8">
+        <div ref={unitPanelRef} className="comus-card space-y-5 lg:col-span-8">
           {!selectedUnit || !editHvac || !editAutonomy ? (
             <div className="py-12 text-center text-sm text-[#6B6B55]">
               Canlı sensör değerlerini, kısıtlama senaryolarını ve QR kumanda ayarlarını yönetmek için soldan bir birim seçin.
@@ -997,11 +1107,39 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                       Oda {selectedUnit.roomNumber} — {selectedUnit.name}
                     </h2>
                   </div>
-                  {selectedUnit.lastAutonomyAction && (
-                    <span className="rounded-lg bg-[#EAF3DE] px-3 py-1.5 text-xs font-medium text-[#3B6D11]">
-                      {selectedUnit.lastAutonomyAction.reason}
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(() => {
+                      const matchedHotelRoom = targetHotel?.rooms?.find(
+                        (r) =>
+                          r.number.trim().toLowerCase() ===
+                          selectedUnit.roomNumber.trim().toLowerCase()
+                      );
+                      const previewHref =
+                        targetHotel && matchedHotelRoom?.remoteHub?.enabled
+                          ? `/stay/${encodeURIComponent(targetHotel.id)}/${encodeURIComponent(matchedHotelRoom.number)}?tab=remote`
+                          : selectedUnit.guestAccess?.active && selectedUnit.guestAccess.qrUrl
+                            ? selectedUnit.guestAccess.qrUrl
+                            : null;
+                      if (!previewHref) return null;
+                      const isExternal = previewHref.startsWith("http");
+                      return (
+                        <a
+                          href={previewHref}
+                          target={isExternal ? "_blank" : undefined}
+                          rel={isExternal ? "noopener noreferrer" : undefined}
+                          className="comus-btn-primary min-h-[44px]"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                          <span>Canlı PWA Kumandayı Aç</span>
+                        </a>
+                      );
+                    })()}
+                    {selectedUnit.lastAutonomyAction && (
+                      <span className="rounded-lg bg-[#EAF3DE] px-3 py-1.5 text-xs font-medium text-[#3B6D11]">
+                        {selectedUnit.lastAutonomyAction.reason}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {/* Live Hairline Stats Grid */}
@@ -1090,8 +1228,8 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                 </div>
               )}
 
-              {/* Section Tabs */}
-              <div className="flex flex-wrap gap-2">
+              {/* Section Tabs — Always 4 Clear Visible Controls */}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {(
                   [
                     ["autonomy", "Kısıtlar & Limitler", Sliders],
@@ -1104,14 +1242,14 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                     key={key}
                     type="button"
                     onClick={() => setDetailTab(key)}
-                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-3.5 text-xs font-medium transition ${
+                    className={`inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-center text-xs font-semibold transition ${
                       detailTab === key
-                        ? "border-[#C0DD97] bg-[#EAF3DE] text-[#3B6D11]"
-                        : "border-[#C8C4B0] bg-[#F6F1E8] text-[#6B6B55]"
+                        ? "border-[#3B6D11] bg-[#3B6D11] text-white shadow-sm"
+                        : "border-[#C8C4B0] bg-[#F6F1E8] text-[#2C2C1A] hover:bg-[#EAF3DE]"
                     }`}
                   >
-                    <Icon className="h-4 w-4" />
-                    <span>{label}</span>
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{label}</span>
                   </button>
                 ))}
               </div>

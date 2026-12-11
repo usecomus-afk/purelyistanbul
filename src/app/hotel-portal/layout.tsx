@@ -184,27 +184,34 @@ export default function HotelPortalLayout({
                 </span>
               </Link>
 
-              {/* Preview Guest Screen */}
-              <a
-                href={`/stay/${encodeURIComponent(currentHotel.id || 'hotel-1')}/TEST`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  const targetHotelId = currentHotel.id || 'hotel-1';
-                  XeniosStore.setActiveHotelSession(targetHotelId, 'TEST');
-                  if (typeof window !== 'undefined') {
-                    try {
-                      sessionStorage.setItem('purely_splash_v6_played', 'true');
-                      sessionStorage.setItem('purely_splash_played', 'true');
-                    } catch {}
-                    window.location.href = `/stay/${encodeURIComponent(targetHotelId)}/TEST`;
-                  }
-                }}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FAF8F4]/90 hover:bg-white text-[#221F1C] border border-[#D4C9B8]/80 text-[11px] font-luxury-sans font-medium shadow-2xs transition cursor-pointer whitespace-nowrap"
-                title="Misafir Ekranına Geç"
-              >
-                <DoorOpen className="w-3.5 h-3.5 text-[#8E7252] stroke-[1.7]" />
-                <span>Misafir</span>
-              </a>
+              {/* Preview Guest Screen (opens first remote-linked room or first hotel room) */}
+              {(() => {
+                const targetHotelId = currentHotel.id || 'hotel-1';
+                const linkedRoom = currentHotel.rooms?.find((r) => r.remoteHub?.enabled);
+                const previewRoomNum = linkedRoom?.number || currentHotel.rooms?.[0]?.number || '101';
+                const previewHref = `/stay/${encodeURIComponent(targetHotelId)}/${encodeURIComponent(previewRoomNum)}`;
+                return (
+                  <a
+                    href={previewHref}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      XeniosStore.setActiveHotelSession(targetHotelId, previewRoomNum);
+                      if (typeof window !== 'undefined') {
+                        try {
+                          sessionStorage.setItem('purely_splash_v6_played', 'true');
+                          sessionStorage.setItem('purely_splash_played', 'true');
+                        } catch {}
+                        window.location.href = previewHref;
+                      }
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FAF8F4]/90 hover:bg-white text-[#221F1C] border border-[#D4C9B8]/80 text-[11px] font-luxury-sans font-medium shadow-2xs transition cursor-pointer whitespace-nowrap"
+                    title="Misafir Ekranına Geç"
+                  >
+                    <DoorOpen className="w-3.5 h-3.5 text-[#8E7252] stroke-[1.7]" />
+                    <span>Misafir</span>
+                  </a>
+                );
+              })()}
 
               {/* Logout Button */}
               <button
