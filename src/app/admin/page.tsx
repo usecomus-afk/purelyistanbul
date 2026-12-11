@@ -44,6 +44,32 @@ import { B2BMirofishAgentPanel } from "@/components/cockpit/b2b-mirofish-agent-p
 import { PropertyAdminPanel } from "@/components/cockpit/property-admin-panel";
 import { HotelAdminPanel } from "@/components/cockpit/hotel-admin-panel";
 import { PurelyRemoteHubPanel } from "@/components/cockpit/purely-remote-hub-panel";
+
+function RemoteControlNavIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M9.2 4.2a4.3 4.3 0 0 1 5.6 0" />
+      <path d="M7.3 2.3a7 7 0 0 1 9.4 0" />
+      <rect x="6.6" y="6.4" width="10.8" height="15.6" rx="3" />
+      <circle cx="9.7" cy="9.5" r="0.95" />
+      <circle cx="14.3" cy="9.5" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="14.1" r="2.4" />
+      <circle cx="12" cy="14.1" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="9.6" cy="19.1" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="19.1" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="14.4" cy="19.1" r="0.7" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
 import { PartnerApplicationsPanel } from "@/components/cockpit/partner-applications-panel";
 import { Admin2FASetupModal } from "@/components/dashboard/admin-2fa-setup-modal";
 import { AdminSecurityPanel } from "@/components/dashboard/admin-security-panel";
@@ -92,7 +118,6 @@ import {
   Percent,
   Wallet,
   Bot,
-  Radio,
 } from "lucide-react";
 
 type DashboardTab =
@@ -1302,7 +1327,7 @@ export default function AdminPage() {
       label: "PurelyRemoteHub",
       shortLabel: "RemoteHub",
       sublabel: "Hub Sıcaklık/Nem, Klima, TV & Senaryo",
-      icon: Radio,
+      icon: RemoteControlNavIcon,
     },
     {
       id: "payments",

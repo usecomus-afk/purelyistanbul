@@ -138,6 +138,7 @@ function LuxurySpiralIcon({ active }: { active: boolean }) {
 
 /**
  * Minimalist Luxury Outline Remote Control SVG Icon for TV & AC tab ("Kumanda")
+ * Unmistakable IR signal arcs + rounded handset + power + circular D-pad + keypad dots.
  */
 function LuxuryRemoteControlIcon({ active }: { active: boolean }) {
   const strokeColor = active ? "#A67C46" : "currentColor";
@@ -149,12 +150,21 @@ function LuxuryRemoteControlIcon({ active }: { active: boolean }) {
       className="w-[22px] h-[22px]"
       aria-hidden="true"
     >
-      <rect x="7" y="2.5" width="10" height="19" rx="3" stroke={strokeColor} strokeWidth="1.5" />
-      <circle cx="12" cy="7.2" r="1.4" stroke={strokeColor} strokeWidth="1.35" />
-      <path d="M10.1 12h3.8" stroke={strokeColor} strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M12 10.1v3.8" stroke={strokeColor} strokeWidth="1.4" strokeLinecap="round" />
-      <circle cx="10.2" cy="17.2" r="0.85" fill={strokeColor} />
-      <circle cx="13.8" cy="17.2" r="0.85" fill={strokeColor} />
+      {/* IR Signal Arcs */}
+      <path d="M9.2 4.2a4.3 4.3 0 0 1 5.6 0" stroke={strokeColor} strokeWidth="1.45" strokeLinecap="round" />
+      <path d="M7.3 2.3a7 7 0 0 1 9.4 0" stroke={strokeColor} strokeWidth="1.4" strokeLinecap="round" />
+      {/* Remote Handset Body */}
+      <rect x="6.6" y="6.4" width="10.8" height="15.6" rx="3.1" stroke={strokeColor} strokeWidth="1.5" />
+      {/* Top Power & Mode Buttons */}
+      <circle cx="9.7" cy="9.5" r="1.05" stroke={strokeColor} strokeWidth="1.25" />
+      <circle cx="14.3" cy="9.5" r="0.85" fill={strokeColor} />
+      {/* Circular Navigation Wheel + Center OK */}
+      <circle cx="12" cy="14.1" r="2.55" stroke={strokeColor} strokeWidth="1.35" />
+      <circle cx="12" cy="14.1" r="0.75" fill={strokeColor} />
+      {/* Bottom Keypad Dots */}
+      <circle cx="9.5" cy="19.1" r="0.75" fill={strokeColor} />
+      <circle cx="12" cy="19.1" r="0.75" fill={strokeColor} />
+      <circle cx="14.5" cy="19.1" r="0.75" fill={strokeColor} />
     </svg>
   );
 }

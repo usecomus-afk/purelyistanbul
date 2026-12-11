@@ -106,11 +106,21 @@ export function LuxuryPortalIcon({
       case "remote-hub":
         return (
           <g>
-            <rect x="7" y="3.2" width="10" height="17.6" rx="2.6" fill={softFill} />
-            <circle cx="12" cy="7.6" r="1.4" />
-            <path d="M10.2 12H13.8M12 10.2V13.8" />
-            <circle cx="10.3" cy="17" r="0.8" fill={strokeColor} stroke="none" />
-            <circle cx="13.7" cy="17" r="0.8" fill={strokeColor} stroke="none" />
+            {/* IR Signal Arcs */}
+            <path d="M9.2 4.1a4.3 4.3 0 0 1 5.6 0" />
+            <path d="M7.3 2.2a7 7 0 0 1 9.4 0" />
+            {/* Remote Handset Body */}
+            <rect x="6.6" y="6.3" width="10.8" height="15.7" rx="3" fill={softFill} />
+            {/* Power & Status Buttons */}
+            <circle cx="9.7" cy="9.4" r="1.05" />
+            <circle cx="14.3" cy="9.4" r="0.85" fill={strokeColor} stroke="none" />
+            {/* Circular D-Pad Wheel + OK */}
+            <circle cx="12" cy="14" r="2.5" />
+            <circle cx="12" cy="14" r="0.75" fill={strokeColor} stroke="none" />
+            {/* Bottom Keypad Dots */}
+            <circle cx="9.5" cy="19" r="0.75" fill={strokeColor} stroke="none" />
+            <circle cx="12" cy="19" r="0.75" fill={strokeColor} stroke="none" />
+            <circle cx="14.5" cy="19" r="0.75" fill={strokeColor} stroke="none" />
           </g>
         );
 
