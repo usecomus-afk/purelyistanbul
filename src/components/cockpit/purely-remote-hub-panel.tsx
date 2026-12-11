@@ -12,7 +12,9 @@ import { auth as xeniosAuth } from "@/lib/firebase";
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -31,6 +33,7 @@ import {
   ExternalLink,
   Fan,
   Flame,
+  KeyRound,
   Lightbulb,
   Link2,
   Loader2,
@@ -62,6 +65,7 @@ import {
 type HvacMode = "off" | "cool" | "heat" | "auto" | "dry" | "fan";
 type HvacFanSpeed = "auto" | "min" | "low" | "medium" | "high" | "max";
 type DetailTab = "autonomy" | "scenarios" | "devices" | "hardware" | "pwa_qr";
+type BleSensorRole = "balcony_window" | "entrance_door" | "other";
 type CustomDeviceType =
   | "tv"
   | "ac"
@@ -171,6 +175,24 @@ interface RemoteUnit {
     updatedAt?: Timestamp;
   };
   doorSummary?: { anyOpen: boolean; sensorCount: number };
+  sensorsSummary?: {
+    mac: string;
+    name: string;
+    role: BleSensorRole;
+    door: "open" | "closed" | "left_open";
+    light?: "bright" | "dark" | null;
+    battery?: number | null;
+    rssi?: number | null;
+    lastDoorChangeAt?: Timestamp | null;
+  }[];
+  entranceSummary?: {
+    sensorMac: string;
+    sensorName: string;
+    state: "open" | "closed" | "left_open";
+    lastOpenedAt?: Timestamp | null;
+    lastClosedAt?: Timestamp | null;
+    openCount: number;
+  };
   lightSummary?: { state: "bright" | "dark" };
   guestAccess?: {
     active: boolean;
@@ -214,6 +236,7 @@ interface RemoteScenario {
     | "checkout_reached"
     | "unoccupied_timeout";
   thresholdValue: number;
+  sensorMac?: string | null;
   actionType:
     | "ac_off"
     | "ac_set"
@@ -230,10 +253,43 @@ interface RemoteScenario {
 interface RemoteBleSensor {
   id: string;
   name?: string;
+  location?: string;
+  role?: BleSensorRole;
   door: "open" | "closed" | "left_open";
   light?: "bright" | "dark" | null;
   battery?: number | null;
   rssi?: number | null;
+  lastDoorChangeAt?: Timestamp | null;
+}
+
+const BLE_SENSOR_ROLES: { id: BleSensorRole; label: string; badge: string; defaultName: string }[] = [
+  {
+    id: "balcony_window",
+    label: "Balkon / Teras / Pencere (Klima Kısıtı)",
+    badge: "Balkon / Pencere",
+    defaultName: "Balkon Kapısı",
+  },
+  {
+    id: "entrance_door",
+    label: "Hane Giriş Kapısı (Check-In / Check-Out Takibi)",
+    badge: "Giriş · Check-In/Out",
+    defaultName: "Hane Giriş Kapısı",
+  },
+  {
+    id: "other",
+    label: "Diğer Kapı / Alan",
+    badge: "Diğer Sensör",
+    defaultName: "Oda Kapısı",
+  },
+];
+
+function formatShortTime(ts?: Timestamp | null): string | null {
+  if (!ts || typeof ts.toDate !== "function") return null;
+  try {
+    return ts.toDate().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return null;
+  }
 }
 
 const CUSTOM_DEVICE_TYPES: {
@@ -373,9 +429,13 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [busy, setBusy] = useState(false);
   const unitPanelRef = useRef<HTMLDivElement | null>(null);
 
-  const [newPropName, setNewPropName] = useState("");
-  const [newUnitName, setNewUnitName] = useState("");
-  const [newUnitRoom, setNewUnitRoom] = useState("");
+  const [roomPickerOpen, setRoomPickerOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<{
+    kind: "property" | "unit" | "sensor";
+    id: string;
+    label: string;
+    warning?: string;
+  } | null>(null);
 
   const [editHvac, setEditHvac] = useState<RemoteHvacConfig | null>(null);
   const [editAutonomy, setEditAutonomy] = useState<RemoteAutonomyConfig | null>(null);
@@ -384,6 +444,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [scName, setScName] = useState("");
   const [scTrigger, setScTrigger] = useState<RemoteScenario["triggerType"]>("door_open");
   const [scThreshold, setScThreshold] = useState(120);
+  const [scSensorMac, setScSensorMac] = useState("");
   const [scAction, setScAction] = useState<RemoteScenario["actionType"]>("ac_off");
   const [scActionTemp, setScActionTemp] = useState(23);
   const [scActionCustomDeviceId, setScActionCustomDeviceId] = useState("");
@@ -400,6 +461,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [recHex, setRecHex] = useState("");
   const [sensorMac, setSensorMac] = useState("");
   const [sensorBindkey, setSensorBindkey] = useState("");
+  const [sensorRole, setSensorRole] = useState<BleSensorRole>("balcony_window");
   const [sensorName, setSensorName] = useState("Balkon Kapısı");
 
   const [guestName, setGuestName] = useState("");
@@ -610,13 +672,77 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
     }
   };
 
+  const requestDeleteProperty = async (prop: RemoteProperty) => {
+    try {
+      const db = getPurelyRemoteDb();
+      const unitSnap = await getDocs(collection(db, "properties", prop.id, "units"));
+      const hasLinkedHub = unitSnap.docs.some((d) => Boolean(d.data()?.hubMac));
+      setConfirmDelete({
+        kind: "property",
+        id: prop.id,
+        label: prop.name,
+        warning: hasLinkedHub
+          ? "Bu tesiste eşli IR Hub bulunan birim var. Silmek istediğinize emin misiniz?"
+          : unitSnap.size > 0
+            ? `Bu tesise bağlı ${unitSnap.size} birim de silinecektir.`
+            : undefined,
+      });
+    } catch {
+      setConfirmDelete({ kind: "property", id: prop.id, label: prop.name });
+    }
+  };
+
+  const executeConfirmedDelete = async () => {
+    if (!confirmDelete) return;
+    const target = confirmDelete;
+    setConfirmDelete(null);
+
+    if (target.kind === "property") {
+      await runAction(`"${target.label}" mülkü silindi.`, async () => {
+        const db = getPurelyRemoteDb();
+        const unitSnap = await getDocs(collection(db, "properties", target.id, "units"));
+        for (const uDoc of unitSnap.docs) {
+          await deleteDoc(uDoc.ref);
+        }
+        await deleteDoc(doc(db, "properties", target.id));
+        if (selectedPropId === target.id) {
+          const next = properties.find((p) => p.id !== target.id);
+          setSelectedPropId(next?.id ?? "");
+        }
+      });
+      return;
+    }
+
+    if (target.kind === "unit" && selectedPropId) {
+      await runAction(`"${target.label}" birimi silindi.`, async () => {
+        const db = getPurelyRemoteDb();
+        await deleteDoc(doc(db, "properties", selectedPropId, "units", target.id));
+        if (selectedUnitId === target.id) {
+          const next = units.find((u) => u.id !== target.id);
+          setSelectedUnitId(next?.id ?? "");
+        }
+      });
+      return;
+    }
+
+    if (target.kind === "sensor" && selectedPropId && selectedUnit) {
+      await runAction(`"${target.label}" sensörü kaldırıldı.`, async () => {
+        await callFn("removeXiaomiSensor", {
+          propertyId: selectedPropId,
+          unitId: selectedUnit.id,
+          sensorMac: target.id,
+        });
+      });
+    }
+  };
+
   const selectOrCreateHotelRoomUnit = async (room: {
     id: string;
     number: string;
     type?: string;
   }) => {
     if (!selectedPropId) {
-      toast.error("Önce yukarıdan bir mülk seçin veya ekleyin.");
+      toast.error("Önce yukarıdan bir mülk / tesis seçin.");
       return;
     }
     const normNum = room.number.trim().toLowerCase();
@@ -624,6 +750,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
       (u) => u.roomNumber.trim().toLowerCase() === normNum
     );
     setLinkRoomId(room.id);
+    setRoomPickerOpen(false);
     if (existing) {
       setSelectedUnitId(existing.id);
       unitPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -817,74 +944,48 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
         </div>
       </div>
 
-      {/* Property Bar */}
+      {/* Property Bar (1. Mülk / Tesis Seçimi — Silme destekli, manuel mülk ekleme kaldırıldı) */}
       <div className="comus-card space-y-3">
         <div className="text-[10px] font-semibold uppercase tracking-widest text-[#6B6B55]">
           1. Mülk / Tesis Seçimi (Odalar aşağıda listelenir)
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            {properties.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setSelectedPropId(p.id)}
-                className={`min-h-[44px] rounded-lg border px-3.5 text-xs font-medium transition ${
-                  p.id === selectedPropId
-                    ? "border-[#C0DD97] bg-[#EAF3DE] text-[#3B6D11]"
-                    : "border-[#C8C4B0] bg-[#F6F1E8] text-[#6B6B55]"
-                }`}
-              >
-                <Building2 className="mr-1.5 inline h-3.5 w-3.5" />
-                {p.name}
-              </button>
-            ))}
-          </div>
-
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!newPropName.trim()) return;
-              void runAction("Yeni mülk eklendi.", async () => {
-                const ref = await addDoc(collection(getPurelyRemoteDb(), "properties"), {
-                  name: newPropName.trim(),
-                  timezone: "Europe/Istanbul",
-                  ownerUid: user.uid,
-                  managerUids: [],
-                  pmsProvider: "none",
-                  defaultPolicies: {
-                    minTempC: 20,
-                    maxTempC: 26,
-                    doorOpenAutoOffEnabled: true,
-                    doorOpenDelaySec: 120,
-                    welcomeModeEnabled: true,
-                    welcomeTargetTempC: 23,
-                    welcomeLeadMinutes: 30,
-                    unoccupiedAutoOffEnabled: true,
-                    unoccupiedTimeoutMinutes: 45,
-                    checkoutAutoPowerOff: true,
-                  },
-                  createdAt: serverTimestamp(),
-                  updatedAt: serverTimestamp(),
-                });
-                setSelectedPropId(ref.id);
-                setNewPropName("");
-              });
-            }}
-          >
-            <input
-              type="text"
-              placeholder="Yeni mülk adı…"
-              value={newPropName}
-              onChange={(e) => setNewPropName(e.target.value)}
-              className="comus-input min-h-[44px] w-44"
-            />
-            <button type="submit" disabled={busy || !newPropName.trim()} className="comus-btn-primary min-h-[44px]">
-              <Plus className="h-4 w-4" />
-              <span>Mülk Ekle</span>
-            </button>
-          </form>
+        <div className="flex flex-wrap items-center gap-2">
+          {properties.length === 0 ? (
+            <div className="text-xs text-[#6B6B55]">Henüz kayıtlı tesis bulunmuyor.</div>
+          ) : (
+            properties.map((p) => {
+              const isSelected = p.id === selectedPropId;
+              return (
+                <div
+                  key={p.id}
+                  className={`inline-flex min-h-[44px] items-center overflow-hidden rounded-lg border transition ${
+                    isSelected
+                      ? "border-[#C0DD97] bg-[#EAF3DE] text-[#3B6D11]"
+                      : "border-[#C8C4B0] bg-[#F6F1E8] text-[#6B6B55]"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPropId(p.id)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs font-medium"
+                  >
+                    <Building2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{p.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-label={`${p.name} mülkünü sil`}
+                    title={`${p.name} mülkünü sil`}
+                    onClick={() => void requestDeleteProperty(p)}
+                    className="inline-flex min-h-[44px] min-w-[40px] items-center justify-center border-l border-[#C8C4B0]/60 text-[#9C4E24] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
 
@@ -990,130 +1091,60 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
 
       {/* Main Split: Live Units Grid + Config Panel */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Units Live Telemetry List */}
+        {/* Units Live Telemetry List — Sadece sensörlü/aktif oda kartları + açılır pencereli Mülk Ekle */}
         <div className="comus-card space-y-3 lg:col-span-4">
-          <div className="text-[10px] font-semibold uppercase tracking-widest text-[#6B6B55]">
-            2. Birim Seçimi · Canlı Hub Durumu ({units.length})
-          </div>
-
-          {/* All PurelyIstanbul Hotel Rooms — 1-Tap Selectable Chips */}
-          {selectedPropId && targetHotel && targetHotel.rooms && targetHotel.rooms.length > 0 && (
-            <div className="rounded-xl border border-[#C0DD97]/80 bg-[#EAF3DE]/45 p-3 space-y-2">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
-                {targetHotel.name} — Tüm Odalar (Seçmek için dokunun)
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {targetHotel.rooms.map((r) => {
-                  const matched = units.find(
-                    (u) => u.roomNumber.trim().toLowerCase() === r.number.trim().toLowerCase()
-                  );
-                  const isSelected = Boolean(matched && matched.id === selectedUnit?.id);
-                  return (
-                    <button
-                      key={r.id}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void selectOrCreateHotelRoomUnit(r)}
-                      className={`min-h-[40px] rounded-lg border px-2.5 text-xs font-semibold transition ${
-                        isSelected
-                          ? "border-[#3B6D11] bg-[#3B6D11] text-white"
-                          : matched
-                            ? "border-[#C0DD97] bg-[#FFFCFA] text-[#3B6D11] hover:bg-[#EAF3DE]"
-                            : "border-[#C8C4B0] bg-[#F6F1E8] text-[#6B6B55] hover:bg-[#FFFCFA]"
-                      }`}
-                    >
-                      Oda {r.number}
-                      {matched?.guestAccess?.active ? " ●" : ""}
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[10px] font-semibold uppercase tracking-widest text-[#6B6B55]">
+              2. Birim Seçimi · Canlı Hub Durumu ({units.length})
             </div>
-          )}
-
-          {selectedPropId && (
-            <form
-              className="space-y-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newUnitName.trim() || !newUnitRoom.trim()) return;
-                void runAction("Yeni birim eklendi.", async () => {
-                  await addDoc(collection(getPurelyRemoteDb(), "properties", selectedPropId, "units"), {
-                    name: newUnitName.trim(),
-                    roomNumber: newUnitRoom.trim(),
-                    hubMac: null,
-                    hvacConfig: {
-                      vendor: "Daikin",
-                      minTempC: 20,
-                      maxTempC: 26,
-                      allowedModes: ["off", "cool", "heat", "dry", "auto"],
-                      maxFanSpeed: "high",
-                      allowTurbo: false,
-                      power: false,
-                      targetTempC: 24,
-                      mode: "off",
-                      fanSpeed: "auto",
-                    },
-                    tvConfig: { brand: "LG TV", power: false, learnedButtons: [] },
-                    autonomy: {
-                      doorOpenAutoOffEnabled: true,
-                      doorOpenDelaySec: 120,
-                      welcomeModeEnabled: true,
-                      welcomeTargetTempC: 23,
-                      welcomeMode: "cool",
-                      welcomeLeadMinutes: 30,
-                      unoccupiedAutoOffEnabled: true,
-                      unoccupiedTimeoutMinutes: 45,
-                      checkoutAutoPowerOff: true,
-                    },
-                    createdAt: serverTimestamp(),
-                    updatedAt: serverTimestamp(),
-                  });
-                  setNewUnitName("");
-                  setNewUnitRoom("");
-                });
-              }}
-            >
-              <div className="grid grid-cols-3 gap-2">
-                <input
-                  type="text"
-                  placeholder="Oda"
-                  value={newUnitRoom}
-                  onChange={(e) => setNewUnitRoom(e.target.value)}
-                  className="comus-input min-h-[44px]"
-                />
-                <input
-                  type="text"
-                  placeholder="Birim adı"
-                  value={newUnitName}
-                  onChange={(e) => setNewUnitName(e.target.value)}
-                  className="comus-input col-span-2 min-h-[44px]"
-                />
-              </div>
+            {selectedPropId && (
               <button
-                type="submit"
-                disabled={busy || !newUnitName.trim() || !newUnitRoom.trim()}
-                className="comus-btn-ghost min-h-[44px] w-full"
+                type="button"
+                disabled={busy}
+                onClick={() => setRoomPickerOpen(true)}
+                className="comus-btn-primary min-h-[44px] px-3 text-xs"
               >
-                + Yeni Birim Ekle
+                <Plus className="h-3.5 w-3.5" />
+                <span>Mülk Ekle</span>
               </button>
-            </form>
-          )}
+            )}
+          </div>
 
           <div className="space-y-2.5 pt-1">
             {units.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#C8C4B0] bg-[#F6F1E8] p-5 text-center text-xs text-[#6B6B55]">
-                Henüz birim eklenmedi.
+                Henüz birim eklenmedi. Yukarıdaki <strong>+ Mülk Ekle</strong> butonundan oda seçebilirsiniz.
               </div>
             ) : (
               units.map((u) => {
                 const active = u.id === selectedUnit?.id;
                 const acOn = Boolean(u.hvacConfig?.power);
                 const tvOn = Boolean(u.tvConfig?.power);
+                const cardSensors =
+                  u.sensorsSummary && u.sensorsSummary.length > 0
+                    ? u.sensorsSummary
+                    : active && bleSensors.length > 0
+                      ? bleSensors.map((s) => ({
+                          mac: s.id,
+                          name: s.name || s.id,
+                          role: (s.role || "balcony_window") as BleSensorRole,
+                          door: s.door,
+                          light: s.light ?? null,
+                          battery: s.battery ?? null,
+                          rssi: s.rssi ?? null,
+                          lastDoorChangeAt: s.lastDoorChangeAt ?? null,
+                        }))
+                      : [];
+                const unitLight =
+                  u.lightSummary?.state ??
+                  cardSensors.find((s) => s.light)?.light ??
+                  null;
+
                 return (
-                  <button
+                  <div
                     key={u.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       setSelectedUnitId(u.id);
                       const matchingRoom = targetHotel?.rooms?.find(
@@ -1122,7 +1153,13 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                       if (matchingRoom) setLinkRoomId(matchingRoom.id);
                       unitPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
                     }}
-                    className={`w-full rounded-xl border p-3.5 text-left transition ${
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedUnitId(u.id);
+                      }
+                    }}
+                    className={`w-full cursor-pointer rounded-xl border p-3.5 text-left transition ${
                       active
                         ? "border-[#C0DD97] bg-[#EAF3DE]/80"
                         : "border-[#C8C4B0]/70 bg-[#F6F1E8]/60 hover:bg-[#F6F1E8]"
@@ -1132,18 +1169,39 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                       <span className="truncate text-sm font-semibold text-[#2C2C1A]">
                         Oda {u.roomNumber} · {u.name}
                       </span>
-                      <span
-                        className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                          u.guestAccess?.active
-                            ? "bg-[#EAF3DE] text-[#3B6D11]"
-                            : "bg-[#EDE8DE] text-[#6B6B55]"
-                        }`}
-                      >
-                        {u.guestAccess?.active ? "QR Aktif" : "Kilitli"}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                            u.guestAccess?.active
+                              ? "bg-[#EAF3DE] text-[#3B6D11]"
+                              : "bg-[#EDE8DE] text-[#6B6B55]"
+                          }`}
+                        >
+                          {u.guestAccess?.active ? "QR Aktif" : "Kilitli"}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Oda ${u.roomNumber} birimini sil`}
+                          title="Birimi sil"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDelete({
+                              kind: "unit",
+                              id: u.id,
+                              label: `Oda ${u.roomNumber} · ${u.name}`,
+                              warning: u.hubMac
+                                ? "Bu birime bağlı bir IR Hub var. Silmek istediğinize emin misiniz?"
+                                : undefined,
+                            });
+                          }}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#9C4E24]/80 hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
 
-                    {/* Live SHT4x Temp/Humidity & Door Status */}
+                    {/* Live SHT4x Temp/Humidity & Ambient Light */}
                     <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[#2C2C1A]">
                       <span className="inline-flex items-center gap-1 font-medium">
                         <Thermometer className="h-3.5 w-3.5 text-[#3B6D11]" />
@@ -1158,45 +1216,96 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                           : "—"}
                       </span>
                       <span
-                        className={`inline-flex items-center gap-1 ${
-                          u.doorSummary?.anyOpen ? "font-semibold text-[#9C4E24]" : "text-[#6B6B55]"
+                        className={`inline-flex items-center gap-1 font-medium ${
+                          unitLight === "dark"
+                            ? "text-[#3B4A6B]"
+                            : unitLight === "bright"
+                              ? "text-[#9C6B14]"
+                              : "text-[#6B6B55]"
                         }`}
                       >
-                        {u.doorSummary?.anyOpen ? (
-                          <DoorOpen className="h-3.5 w-3.5" />
+                        {unitLight === "dark" ? (
+                          <Moon className="h-3.5 w-3.5" />
                         ) : (
-                          <DoorClosed className="h-3.5 w-3.5" />
+                          <Sun className="h-3.5 w-3.5" />
                         )}
-                        {u.doorSummary?.anyOpen ? "Kapı Açık" : "Kapalı"}
+                        {unitLight === "dark"
+                          ? "Karanlık"
+                          : unitLight === "bright"
+                            ? "Aydınlık"
+                            : "Işık —"}
                       </span>
-                      {(() => {
-                        const unitLight =
-                          u.lightSummary?.state ??
-                          (active ? bleSensors.find((s) => s.light)?.light ?? null : null);
-                        return (
-                          <span
-                            className={`inline-flex items-center gap-1 font-medium ${
-                              unitLight === "dark"
-                                ? "text-[#3B4A6B]"
-                                : unitLight === "bright"
-                                  ? "text-[#9C6B14]"
-                                  : "text-[#6B6B55]"
-                            }`}
-                          >
-                            {unitLight === "dark" ? (
-                              <Moon className="h-3.5 w-3.5" />
-                            ) : (
-                              <Sun className="h-3.5 w-3.5" />
-                            )}
-                            {unitLight === "dark"
-                              ? "Karanlık"
-                              : unitLight === "bright"
-                                ? "Aydınlık"
-                                : "Işık —"}
-                          </span>
-                        );
-                      })()}
+                      {cardSensors.length === 0 && (
+                        <span
+                          className={`inline-flex items-center gap-1 ${
+                            u.doorSummary?.anyOpen ? "font-semibold text-[#9C4E24]" : "text-[#6B6B55]"
+                          }`}
+                        >
+                          {u.doorSummary?.anyOpen ? (
+                            <DoorOpen className="h-3.5 w-3.5" />
+                          ) : (
+                            <DoorClosed className="h-3.5 w-3.5" />
+                          )}
+                          {u.doorSummary?.anyOpen ? "Kapı Açık" : "Kapalı"}
+                        </span>
+                      )}
                     </div>
+
+                    {/* All Paired Multi-Sensors Live Badges (Balkon/Pencere + Hane Giriş Kapısı) */}
+                    {cardSensors.length > 0 && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {cardSensors.map((s) => {
+                          const isOpen = s.door === "open" || s.door === "left_open";
+                          const isEntrance = s.role === "entrance_door";
+                          const lastTime = formatShortTime(s.lastDoorChangeAt);
+                          return (
+                            <span
+                              key={s.mac}
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                                isOpen
+                                  ? "bg-[#F3E3D8] text-[#9C4E24]"
+                                  : isEntrance
+                                    ? "bg-[#E8EDF5] text-[#2C3E66]"
+                                    : "bg-[#EAF3DE] text-[#3B6D11]"
+                              }`}
+                            >
+                              {isEntrance ? (
+                                <KeyRound className="h-3 w-3 shrink-0" />
+                              ) : isOpen ? (
+                                <DoorOpen className="h-3 w-3 shrink-0" />
+                              ) : (
+                                <DoorClosed className="h-3 w-3 shrink-0" />
+                              )}
+                              <span className="max-w-[110px] truncate">{s.name}:</span>
+                              <span>
+                                {s.door === "closed"
+                                  ? "Kapalı"
+                                  : s.door === "left_open"
+                                    ? "Uzun Açık"
+                                    : "Açık"}
+                              </span>
+                              {isEntrance && lastTime && (
+                                <span className="opacity-75">· {lastTime}</span>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Live Entrance Check-In / Check-Out Movement Summary */}
+                    {u.entranceSummary && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#2C3E66]">
+                        <KeyRound className="h-3 w-3 shrink-0" />
+                        <span className="font-medium">Giriş/Çıkış Takibi:</span>
+                        <span>
+                          {u.entranceSummary.openCount} geçiş
+                          {formatShortTime(u.entranceSummary.lastOpenedAt)
+                            ? ` · Son giriş ${formatShortTime(u.entranceSummary.lastOpenedAt)}`
+                            : ""}
+                        </span>
+                      </div>
+                    )}
 
                     {/* Live AC, TV & Custom Device (Lighting/IR Relay) Power Badges */}
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -1233,12 +1342,18 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                           >
                             <CustomDeviceIcon type={cd.type} className="h-3 w-3" />
                             <span className="max-w-[110px] truncate">{cd.name}</span>
-                            <span>{cd.lastPowerState === null || cd.lastPowerState === undefined ? "" : isOn ? "Açık" : "Kapalı"}</span>
+                            <span>
+                              {cd.lastPowerState === null || cd.lastPowerState === undefined
+                                ? ""
+                                : isOn
+                                  ? "Açık"
+                                  : "Kapalı"}
+                            </span>
                           </span>
                         );
                       })}
                     </div>
-                  </button>
+                  </div>
                 );
               })
             )}
@@ -1572,6 +1687,24 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                           onChange={(e) => setScThreshold(Number(e.target.value))}
                           className="comus-input min-h-[44px]"
                         />
+                      ) : bleSensors.length > 0 ? (
+                        <select
+                          value={scSensorMac}
+                          onChange={(e) => setScSensorMac(e.target.value)}
+                          className="comus-input min-h-[44px]"
+                        >
+                          <option value="">Tüm Sensörler (Herhangi biri)</option>
+                          {bleSensors.map((s) => {
+                            const roleMeta = BLE_SENSOR_ROLES.find(
+                              (r) => r.id === (s.role || "balcony_window")
+                            );
+                            return (
+                              <option key={s.id} value={s.id}>
+                                {s.name || s.id} ({roleMeta?.badge || "Sensör"})
+                              </option>
+                            );
+                          })}
+                        </select>
                       ) : (
                         <div className="flex min-h-[44px] items-center rounded-lg border border-dashed border-[#C8C4B0] bg-[#FFFCFA] px-3 text-xs text-[#6B6B55]">
                           Sensör değişiminde anında tetiklenir
@@ -1641,6 +1774,11 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                             enabled: true,
                             triggerType: scTrigger,
                             thresholdValue: scThreshold,
+                            sensorMac:
+                              ["door_open", "door_closed", "light_dark", "light_bright"].includes(scTrigger) &&
+                              scSensorMac
+                                ? scSensorMac
+                                : null,
                             actionType: scAction,
                             actionTempC: scAction === "ac_set" ? scActionTemp : null,
                             actionMode: scAction === "ac_set" ? "cool" : null,
@@ -1667,7 +1805,12 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         <div className="min-w-0">
                           <div className="truncate text-sm font-medium">{sc.name}</div>
                           <div className="text-xs text-[#6B6B55]">
-                            {sc.triggerType} ({sc.thresholdValue}) → {sc.actionType}
+                            {sc.triggerType}
+                            {sc.sensorMac
+                              ? ` · ${bleSensors.find((b) => b.id === sc.sensorMac)?.name || sc.sensorMac}`
+                              : ""}
+                            {" → "}
+                            {sc.actionType}
                           </div>
                         </div>
                         <button
@@ -1690,18 +1833,39 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                     ))}
                   </div>
 
-                  {/* Xiaomi BLE Sensor */}
+                  {/* Xiaomi BLE Multi-Sensor Section (Balkon/Pencere + Hane Giriş Kapısı Check-In/Out) */}
                   <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
-                          Xiaomi Kapı/Pencere Sensörü 2 (MCCGQ02HL · BLE)
+                          Xiaomi Kapı / Pencere Sensörleri (Çoklu Sensör · BLE · {bleSensors.length} Eşli)
                         </div>
                         <p className="mt-0.5 text-[11px] text-[#6B6B55]">
-                          Sensör MAC ve 32-hex BindKey kaydedildiğinde anında canlı MQTT üzerinden hub&apos;a (`MI32Key`) yüklenir.
+                          Bir birime birden fazla sensör ekleyebilirsiniz: Balkon/teras/pencere sensörleri klima kısıtı uygular; <strong>Hane Giriş Kapısı</strong> sensörü klimayı kapatmadan Check-In / Check-Out giriş-çıkış takibi yapar.
                         </p>
                       </div>
                     </div>
+
+                    {selectedUnit.entranceSummary && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#B8C7E0] bg-[#EDF2FA] px-3 py-2.5 text-xs text-[#2C3E66]">
+                        <div className="flex items-center gap-2 font-semibold">
+                          <KeyRound className="h-4 w-4 shrink-0" />
+                          <span>
+                            {selectedUnit.entranceSummary.sensorName} (Check-In / Out Takibi):{" "}
+                            {selectedUnit.entranceSummary.state === "closed" ? "Kapalı" : "Açık"}
+                          </span>
+                        </div>
+                        <div className="text-[11px]">
+                          Toplam {selectedUnit.entranceSummary.openCount} giriş/çıkış
+                          {formatShortTime(selectedUnit.entranceSummary.lastOpenedAt)
+                            ? ` · Son açılış: ${formatShortTime(selectedUnit.entranceSummary.lastOpenedAt)}`
+                            : ""}
+                          {formatShortTime(selectedUnit.entranceSummary.lastClosedAt)
+                            ? ` · Son kapanış: ${formatShortTime(selectedUnit.entranceSummary.lastClosedAt)}`
+                            : ""}
+                        </div>
+                      </div>
+                    )}
 
                     {liveHubDoc?.nearbyBleSensors && liveHubDoc.nearbyBleSensors.length > 0 && (
                       <div className="space-y-1.5 rounded-lg border border-[#C0DD97] bg-[#EAF3DE]/60 p-2.5">
@@ -1709,26 +1873,66 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                           Hub&apos;ın Yakınında Algılanan BLE Cihazları (Seçmek için dokunun)
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                          {liveHubDoc.nearbyBleSensors.map((b) => (
-                            <button
-                              key={b.mac}
-                              type="button"
-                              onClick={() => setSensorMac(b.mac)}
-                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#C0DD97] bg-white px-2.5 text-[11px] font-mono font-medium text-[#2C2C1A] hover:bg-[#EAF3DE]"
-                            >
-                              <span>{b.mac}</span>
-                              {b.name && <span className="font-sans text-[#3B6D11]">· {b.name}</span>}
-                              <span className="text-[10px] text-[#6B6B55]">{b.rssi} dBm</span>
-                            </button>
-                          ))}
+                          {liveHubDoc.nearbyBleSensors.map((b) => {
+                            const alreadyPaired = bleSensors.some((s) => s.id === b.mac);
+                            return (
+                              <button
+                                key={b.mac}
+                                type="button"
+                                onClick={() => setSensorMac(b.mac)}
+                                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-mono font-medium transition ${
+                                  alreadyPaired
+                                    ? "border-[#3B6D11] bg-[#EAF3DE] text-[#3B6D11]"
+                                    : "border-[#C0DD97] bg-white text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                                }`}
+                              >
+                                <span>{b.mac}</span>
+                                {b.name && <span className="font-sans text-[#3B6D11]">· {b.name}</span>}
+                                {alreadyPaired && <span className="font-sans font-semibold">· Eşli</span>}
+                                <span className="text-[10px] text-[#6B6B55]">{b.rssi} dBm</span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
 
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <select
+                        value={sensorRole}
+                        onChange={(e) => {
+                          const nextRole = e.target.value as BleSensorRole;
+                          const prevRoleMeta = BLE_SENSOR_ROLES.find((r) => r.id === sensorRole);
+                          const nextRoleMeta = BLE_SENSOR_ROLES.find((r) => r.id === nextRole);
+                          setSensorRole(nextRole);
+                          if (
+                            nextRoleMeta &&
+                            (!sensorName.trim() || sensorName.trim() === prevRoleMeta?.defaultName)
+                          ) {
+                            setSensorName(nextRoleMeta.defaultName);
+                          }
+                        }}
+                        className="comus-input min-h-[44px]"
+                      >
+                        {BLE_SENSOR_ROLES.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.label}
+                          </option>
+                        ))}
+                      </select>
                       <input
                         type="text"
-                        placeholder="Sensör MAC (A4C138...)"
+                        placeholder={
+                          BLE_SENSOR_ROLES.find((r) => r.id === sensorRole)?.defaultName ||
+                          "Sensör adı"
+                        }
+                        value={sensorName}
+                        onChange={(e) => setSensorName(e.target.value)}
+                        className="comus-input min-h-[44px]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Sensör MAC (E4AAECFADB59)"
                         value={sensorMac}
                         onChange={(e) => setSensorMac(e.target.value)}
                         className="comus-input min-h-[44px]"
@@ -1738,13 +1942,6 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         placeholder="32-hex Bindkey"
                         value={sensorBindkey}
                         onChange={(e) => setSensorBindkey(e.target.value)}
-                        className="comus-input min-h-[44px]"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Ad (Balkon Kapısı)"
-                        value={sensorName}
-                        onChange={(e) => setSensorName(e.target.value)}
                         className="comus-input min-h-[44px]"
                       />
                     </div>
@@ -1758,40 +1955,91 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                             unitId: selectedUnit.id,
                             sensorMac,
                             bindkey: sensorBindkey,
-                            sensorName,
-                            location: sensorName,
+                            sensorName:
+                              sensorName.trim() ||
+                              BLE_SENSOR_ROLES.find((r) => r.id === sensorRole)?.defaultName ||
+                              "Sensör",
+                            location: sensorName.trim() || "Kapı / Pencere",
+                            role: sensorRole,
                           });
+                          setSensorMac("");
                           setSensorBindkey("");
                         })
                       }
                       className="comus-btn-primary min-h-[44px]"
                     >
-                      Sensörü Hub&apos;a Eşle
+                      <Plus className="h-4 w-4" />
+                      <span>Sensörü Hub&apos;a Eşle</span>
                     </button>
                     {bleSensors.length > 0 && (
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {bleSensors.map((s) => (
-                          <span
-                            key={s.id}
-                            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium ${
-                              s.door === "closed"
-                                ? "bg-[#EAF3DE] text-[#3B6D11]"
-                                : "bg-[#F3E3D8] text-[#9C4E24]"
-                            }`}
-                          >
-                            {s.door === "closed" ? (
-                              <DoorClosed className="h-3.5 w-3.5" />
-                            ) : (
-                              <DoorOpen className="h-3.5 w-3.5" />
-                            )}
-                            <span>
-                              {s.name || s.id}: {s.door === "closed" ? "Kapalı" : s.door === "left_open" ? "Uzun Açık" : "Açık"}
-                              {s.light ? ` · ${s.light === "bright" ? "Aydınlık" : "Karanlık"}` : ""}
-                              {typeof s.battery === "number" ? ` · Pil %${s.battery}` : ""}
-                              {typeof s.rssi === "number" ? ` · ${s.rssi} dBm` : ""}
-                            </span>
-                          </span>
-                        ))}
+                      <div className="space-y-2 pt-1">
+                        {bleSensors.map((s) => {
+                          const roleMeta = BLE_SENSOR_ROLES.find(
+                            (r) => r.id === (s.role || "balcony_window")
+                          );
+                          const isEntrance = s.role === "entrance_door";
+                          const isOpen = s.door === "open" || s.door === "left_open";
+                          const lastTime = formatShortTime(s.lastDoorChangeAt);
+                          return (
+                            <div
+                              key={s.id}
+                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                                isOpen
+                                  ? "border-[#E6C4B0] bg-[#F3E3D8] text-[#9C4E24]"
+                                  : isEntrance
+                                    ? "border-[#B8C7E0] bg-[#EDF2FA] text-[#2C3E66]"
+                                    : "border-[#C0DD97] bg-[#EAF3DE] text-[#3B6D11]"
+                              }`}
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {isEntrance ? (
+                                    <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                                  ) : isOpen ? (
+                                    <DoorOpen className="h-3.5 w-3.5 shrink-0" />
+                                  ) : (
+                                    <DoorClosed className="h-3.5 w-3.5 shrink-0" />
+                                  )}
+                                  <span className="font-semibold">{s.name || s.id}</span>
+                                  <span className="rounded bg-white/75 px-1.5 py-0.5 text-[10px] font-semibold">
+                                    {roleMeta?.badge || "Balkon / Pencere"}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] opacity-90">
+                                  <span>
+                                    {s.door === "closed"
+                                      ? "Kapalı"
+                                      : s.door === "left_open"
+                                        ? "Uzun Açık"
+                                        : "Açık"}
+                                  </span>
+                                  {s.light && (
+                                    <span>· {s.light === "bright" ? "Aydınlık" : "Karanlık"}</span>
+                                  )}
+                                  {lastTime && <span>· Son hareket {lastTime}</span>}
+                                  {typeof s.battery === "number" && <span>· Pil %{s.battery}</span>}
+                                  {typeof s.rssi === "number" && <span>· {s.rssi} dBm</span>}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                aria-label={`${s.name || s.id} sensörünü kaldır`}
+                                title="Sensörü kaldır"
+                                disabled={busy}
+                                onClick={() =>
+                                  setConfirmDelete({
+                                    kind: "sensor",
+                                    id: s.id,
+                                    label: s.name || s.id,
+                                  })
+                                }
+                                className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-lg text-[#B91C1C] hover:bg-white/70"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -2475,6 +2723,152 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
           )}
         </div>
       </div>
+
+      {/* Açılır Pencere: Mülk / Birim Ekle (Tüm otel birimleri buradan seçilir) */}
+      {roomPickerOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="room-picker-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+          onClick={() => setRoomPickerOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#C8C4B0] bg-[#FFFCFA] p-5 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-[#3B6D11]">
+                  {targetHotel?.name || "PurelyIstanbul"} · Birim Seçimi
+                </div>
+                <h3 id="room-picker-title" className="comus-serif mt-0.5 text-xl text-[#2C2C1A]">
+                  Mülk / Birim Ekle
+                </h3>
+                <p className="mt-0.5 text-xs text-[#6B6B55]">
+                  Sensör ve kumanda yönetimine eklemek istediğiniz birimi seçin.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Pencereyi kapat"
+                onClick={() => setRoomPickerOpen(false)}
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#C8C4B0] bg-[#F6F1E8] text-[#2C2C1A] hover:bg-[#EDE8DE]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {hotels.length > 1 && (
+              <select
+                value={linkHotelId}
+                onChange={(e) => {
+                  const nextH = hotels.find((h) => h.id === e.target.value);
+                  setLinkHotelId(e.target.value);
+                  setLinkRoomId(nextH?.rooms?.[0]?.id ?? "");
+                }}
+                className="comus-input min-h-[44px]"
+              >
+                {hotels.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {targetHotel && targetHotel.rooms && targetHotel.rooms.length > 0 ? (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {targetHotel.rooms.map((r) => {
+                  const matched = units.find(
+                    (u) => u.roomNumber.trim().toLowerCase() === r.number.trim().toLowerCase()
+                  );
+                  const isSelected = Boolean(matched && matched.id === selectedUnit?.id);
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void selectOrCreateHotelRoomUnit(r)}
+                      className={`flex min-h-[48px] flex-col items-center justify-center rounded-xl border px-3 py-2 text-center text-xs font-semibold transition ${
+                        isSelected
+                          ? "border-[#3B6D11] bg-[#3B6D11] text-white"
+                          : matched
+                            ? "border-[#C0DD97] bg-[#EAF3DE] text-[#3B6D11] hover:bg-[#DCF0C2]"
+                            : "border-[#C8C4B0] bg-[#F6F1E8] text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                      }`}
+                    >
+                      <span>Oda {r.number}</span>
+                      {matched && (
+                        <span className="mt-0.5 text-[10px] font-normal opacity-85">
+                          {matched.hubMac ? "Hub Bağlı" : "Ekli"}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-[#C8C4B0] bg-[#F6F1E8] p-5 text-center text-xs text-[#6B6B55]">
+                Bu otel için tanımlı oda bulunamadı.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Silme Onay Penceresi (Mülk / Birim / Sensör) */}
+      {confirmDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-delete-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+          onClick={() => setConfirmDelete(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-[#C8C4B0] bg-[#FFFCFA] p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <h3 id="confirm-delete-title" className="comus-serif text-lg font-semibold text-[#2C2C1A]">
+                Silme Onayı
+              </h3>
+              <p className="mt-1 text-xs text-[#6B6B55]">
+                <strong>{confirmDelete.label}</strong>{" "}
+                {confirmDelete.kind === "property"
+                  ? "mülkünü silmek istediğinize emin misiniz?"
+                  : confirmDelete.kind === "unit"
+                    ? "birimini silmek istediğinize emin misiniz?"
+                    : "sensörünü bu hub'dan kaldırmak istediğinize emin misiniz?"}
+              </p>
+              {confirmDelete.warning && (
+                <p className="mt-2 rounded-lg border border-[#E6C4B0] bg-[#FFF4EE] px-3 py-2 text-xs font-medium text-[#9C4E24]">
+                  {confirmDelete.warning}
+                </p>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(null)}
+                className="comus-btn-ghost min-h-[44px] px-4 text-xs"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void executeConfirmedDelete()}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#B91C1C] px-4 text-xs font-semibold text-white hover:bg-[#991B1B]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Evet, Sil</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
