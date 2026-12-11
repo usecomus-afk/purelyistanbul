@@ -242,11 +242,6 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [manualLogout, setManualLogout] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [kwhPriceTry, setKwhPriceTry] = useState<number>(() => {
-    if (typeof window === "undefined") return 4.2;
-    const saved = Number(localStorage.getItem("purely_remote_kwh_price_try"));
-    return Number.isFinite(saved) && saved > 0 ? saved : 4.2;
-  });
 
   const [properties, setProperties] = useState<RemoteProperty[]>([]);
   const [selectedPropId, setSelectedPropId] = useState("");
@@ -768,7 +763,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
         </div>
       </div>
 
-      {/* Property-Wide & Unit Real Energy + Cost Savings Card */}
+      {/* Property-Wide & Unit Real Energy Savings Card (% + kWh, no TL price input) */}
       {(() => {
         const totals = units.reduce(
           (acc, u) => {
@@ -787,47 +782,26 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
           },
           { kwh: 0, door: 0, unoccupied: 0, checkout: 0, timer: 0, scenario: 0, clamp: 0, interventions: 0 }
         );
-        const totalTry = totals.kwh * kwhPriceTry;
+        // Conservative daily baseline HVAC+TV load per unit (14.4 kWh) for % ratio
+        const unitCount = Math.max(1, units.length);
+        const calcSavedPct = (savedKwh: number, count: number) => {
+          if (savedKwh <= 0) return 0;
+          const baseline = count * 14.4;
+          return Math.min(45, Math.max(1, Math.round((savedKwh / (savedKwh + baseline)) * 100)));
+        };
+        const propertySavedPct = calcSavedPct(totals.kwh, unitCount);
         const unitKwh = Number(selectedUnit?.energySavings?.estimatedSavedKwh) || 0;
-        const unitTry = unitKwh * kwhPriceTry;
-        const formatTry = (v: number) =>
-          new Intl.NumberFormat("tr-TR", {
-            style: "currency",
-            currency: "TRY",
-            maximumFractionDigits: 2,
-          }).format(v);
+        const unitSavedPct = calcSavedPct(unitKwh, 1);
 
         return (
           <div className="comus-card space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-widest text-[#3B6D11]">
-                  Akıllı Kumanda &amp; Senaryo Tasarrufu
-                </div>
-                <div className="text-xs text-[#6B6B55]">
-                  Gerçek otonom kapatma, zamanlayıcı ve sıcaklık kısıtı müdahalelerinden hesaplanan harcama tasarrufu
-                </div>
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-widest text-[#3B6D11]">
+                Akıllı Kumanda &amp; Senaryo Enerji Tasarrufu
               </div>
-              <label className="flex items-center gap-2 text-xs text-[#6B6B55]">
-                <span>Tarife (₺/kWh):</span>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0.5"
-                  max="50"
-                  value={kwhPriceTry}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    if (Number.isFinite(next) && next > 0) {
-                      setKwhPriceTry(next);
-                      try {
-                        localStorage.setItem("purely_remote_kwh_price_try", String(next));
-                      } catch {}
-                    }
-                  }}
-                  className="comus-input min-h-[38px] w-20 text-right font-semibold"
-                />
-              </label>
+              <div className="text-xs text-[#6B6B55]">
+                Gerçek otonom kapatma, zamanlayıcı ve sıcaklık kısıtı müdahalelerinden elde edilen enerji tasarrufu
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -835,11 +809,18 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
                   Toplam Tasarruf (Mülk)
                 </div>
-                <div className="mt-1 text-2xl font-bold text-[#2C2C1A]">
-                  {formatTry(totalTry)}
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="text-2xl font-bold text-[#2C2C1A]">
+                    %{propertySavedPct}
+                  </span>
+                  <span className="text-sm font-semibold text-[#3B6D11]">
+                    {totals.kwh.toFixed(2)} kWh
+                  </span>
                 </div>
                 <div className="mt-0.5 text-[11px] text-[#3B6D11]">
-                  {totals.kwh.toFixed(2)} kWh · {totals.interventions} otonom müdahale
+                  {totals.kwh > 0
+                    ? `Enerji sarfiyatından %${propertySavedPct} tasarruf edildi · ${totals.interventions} müdahale`
+                    : "0 müdahale · senaryo bekleniyor"}
                 </div>
               </div>
 
@@ -847,11 +828,18 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B55]">
                   Seçili Birim ({selectedUnit ? `Oda ${selectedUnit.roomNumber}` : "—"})
                 </div>
-                <div className="mt-1 text-2xl font-bold text-[#2C2C1A]">
-                  {formatTry(unitTry)}
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="text-2xl font-bold text-[#2C2C1A]">
+                    %{unitSavedPct}
+                  </span>
+                  <span className="text-sm font-semibold text-[#3B6D11]">
+                    {unitKwh.toFixed(2)} kWh
+                  </span>
                 </div>
                 <div className="mt-0.5 text-[11px] text-[#6B6B55]">
-                  {unitKwh.toFixed(2)} kWh tasarruf
+                  {unitKwh > 0
+                    ? `Enerji sarfiyatından %${unitSavedPct} tasarruf edildi`
+                    : "Henüz birim tasarruf kaydı yok"}
                 </div>
               </div>
 
@@ -868,7 +856,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
 
             {totals.interventions === 0 && (
               <p className="text-[11px] text-[#6B6B55]">
-                Henüz otonom kapatma veya kısıt kaydı oluşmadı; kapı sensörü, check-out, senaryolar veya 15–90 dk otomatik kapatma tetiklendikçe gerçek tasarruf tutarı burada anlık olarak birikecektir.
+                Henüz otonom kapatma veya kısıt kaydı oluşmadı; kapı sensörü, check-out, senaryolar veya 15–90 dk otomatik kapatma tetiklendikçe gerçek kWh ve yüzde (%) enerji tasarrufu burada anlık olarak birikecektir.
               </p>
             )}
           </div>
