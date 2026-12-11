@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ExternalLink, Loader2, Lock, Snowflake, Tv } from "lucide-react";
 import type { Hotel, Language } from "@/lib/types";
 
@@ -77,36 +77,109 @@ const REMOTE_COPY: Record<
   },
 };
 
+function normalizeRoomKey(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^(oda|room|suite|suit|birim|unit)[\s\-_#:]*/i, "")
+    .trim();
+}
+
+function buildEmbedAndStandalone(rawUrl: string | null | undefined): {
+  embedUrl: string | null;
+  standaloneUrl: string | null;
+} {
+  if (!rawUrl) return { embedUrl: null, standaloneUrl: null };
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:" && parsed.hostname !== "localhost") {
+      return { embedUrl: null, standaloneUrl: null };
+    }
+    const standalone = parsed.toString();
+    parsed.searchParams.set("embed", "1");
+    return { embedUrl: parsed.toString(), standaloneUrl: standalone };
+  } catch {
+    return { embedUrl: null, standaloneUrl: null };
+  }
+}
+
 export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps) {
   const [loaded, setLoaded] = useState(false);
+  const [resolving, setResolving] = useState(true);
+  const [resolvedQrUrl, setResolvedQrUrl] = useState<string | null | undefined>(undefined);
   const copy = REMOTE_COPY[lang] || REMOTE_COPY.en;
 
   const matchedRoom = useMemo(() => {
-    const norm = (roomNumber || "").trim().toLowerCase();
-    return hotel.rooms?.find(
-      (r) =>
-        (r.number || "").trim().toLowerCase() === norm ||
-        (r.id || "").trim().toLowerCase() === norm
-    );
+    const exact = (roomNumber || "").trim().toLowerCase();
+    const norm = normalizeRoomKey(roomNumber || "");
+    return hotel.rooms?.find((r) => {
+      const rNum = (r.number || "").trim().toLowerCase();
+      const rId = (r.id || "").trim().toLowerCase();
+      return (
+        rNum === exact ||
+        rId === exact ||
+        (norm.length > 0 &&
+          (normalizeRoomKey(rNum) === norm || normalizeRoomKey(rId) === norm))
+      );
+    });
   }, [hotel.rooms, roomNumber]);
 
+  // Mevcut basılı oda QR kodu (/stay/{hotelId}/{roomNumber}) değişmeden,
+  // sunucudan o birimin güncel PurelyRemoteHub oturumunu canlı olarak çöz.
+  useEffect(() => {
+    let cancelled = false;
+    setResolving(true);
+    setLoaded(false);
+
+    const hotelId = (hotel?.id || "").trim();
+    const roomKey = (roomNumber || "").trim();
+    if (!hotelId || !roomKey) {
+      setResolvedQrUrl(null);
+      setResolving(false);
+      return;
+    }
+
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/remote-hub/room-session?hotelId=${encodeURIComponent(hotelId)}&roomId=${encodeURIComponent(roomKey)}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) {
+          if (!cancelled) setResolvedQrUrl(undefined);
+          return;
+        }
+        const data = (await res.json()) as {
+          success?: boolean;
+          active?: boolean;
+          qrUrl?: string | null;
+        };
+        if (!cancelled) {
+          setResolvedQrUrl(data.active && data.qrUrl ? data.qrUrl : null);
+        }
+      } catch {
+        // Ağ hatasında yerel oda bağlantısına düş
+        if (!cancelled) setResolvedQrUrl(undefined);
+      } finally {
+        if (!cancelled) setResolving(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hotel?.id, roomNumber]);
+
   const { embedUrl, standaloneUrl } = useMemo(() => {
+    if (resolvedQrUrl !== undefined) {
+      return buildEmbedAndStandalone(resolvedQrUrl);
+    }
     const link = matchedRoom?.remoteHub;
     if (!link?.enabled || !link.activeQrUrl) {
       return { embedUrl: null, standaloneUrl: null };
     }
-    try {
-      const parsed = new URL(link.activeQrUrl.trim());
-      if (parsed.protocol !== "https:" && parsed.hostname !== "localhost") {
-        return { embedUrl: null, standaloneUrl: null };
-      }
-      const standalone = parsed.toString();
-      parsed.searchParams.set("embed", "1");
-      return { embedUrl: parsed.toString(), standaloneUrl: standalone };
-    } catch {
-      return { embedUrl: null, standaloneUrl: null };
-    }
-  }, [matchedRoom]);
+    return buildEmbedAndStandalone(link.activeQrUrl);
+  }, [resolvedQrUrl, matchedRoom]);
 
   return (
     <section className="w-full max-w-full pb-28">
@@ -125,7 +198,14 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
         </div>
       </div>
 
-      {!embedUrl ? (
+      {resolving ? (
+        <div className="luxury-service-card rounded-[24px] p-10 text-center space-y-3">
+          <Loader2 className="mx-auto h-6 w-6 animate-spin text-[#1F4A2E]" />
+          <p className="font-luxury-sans text-xs font-medium text-[#5C4938]">
+            {copy.loading}
+          </p>
+        </div>
+      ) : !embedUrl ? (
         <div className="luxury-service-card rounded-[24px] p-6 text-center space-y-3">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F3E3D8] text-[#9C4E24]">
             <Lock className="h-5 w-5" aria-hidden="true" />

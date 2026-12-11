@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   onAuthStateChanged,
+  signInWithCustomToken,
   signInWithEmailAndPassword,
   signOut,
   type User,
 } from "firebase/auth";
+import { auth as xeniosAuth } from "@/lib/firebase";
 import {
   addDoc,
   collection,
@@ -216,6 +218,9 @@ interface PurelyRemoteHubPanelProps {
 export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [ssoLoading, setSsoLoading] = useState(false);
+  const [ssoAttempted, setSsoAttempted] = useState(false);
+  const [manualLogout, setManualLogout] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -290,6 +295,57 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
       setAuthReady(true);
     });
   }, []);
+
+  const attemptSsoSignIn = useCallback(async (showToastOnError = false) => {
+    if (!isPurelyRemoteConfigured || !xeniosAuth) return false;
+    setSsoLoading(true);
+    try {
+      await xeniosAuth.authStateReady();
+      const staffUser = xeniosAuth.currentUser;
+      if (!staffUser || staffUser.isAnonymous) {
+        if (showToastOnError) {
+          toast.error("Önce PurelyAdmin veya Otel Yönetim Paneli oturumu açık olmalıdır.");
+        }
+        return false;
+      }
+
+      const idToken = await staffUser.getIdToken();
+      const res = await fetch("/api/remote-hub/sso-token", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        customToken?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.success || !data.customToken) {
+        if (showToastOnError) {
+          toast.error(data.error || "Otomatik bağlantı kurulamadı.");
+        }
+        return false;
+      }
+
+      await signInWithCustomToken(getPurelyRemoteAuth(), data.customToken);
+      setManualLogout(false);
+      return true;
+    } catch (err) {
+      if (showToastOnError) {
+        toast.error(err instanceof Error ? err.message : "Otomatik bağlantı hatası.");
+      }
+      return false;
+    } finally {
+      setSsoLoading(false);
+      setSsoAttempted(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || user || ssoAttempted || manualLogout) return;
+    void attemptSsoSignIn(false);
+  }, [authReady, user, ssoAttempted, manualLogout, attemptSsoSignIn]);
 
   useEffect(() => {
     if (!user) {
@@ -423,11 +479,11 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
     );
   }
 
-  if (!authReady) {
+  if (!authReady || (ssoLoading && !user) || (!user && !ssoAttempted && !manualLogout)) {
     return (
       <div className="flex min-h-[220px] items-center justify-center gap-2 text-sm text-[#6B6B55]">
         <Loader2 className="h-4 w-4 animate-spin" />
-        <span>PurelyRemoteHub bağlantısı kuruluyor…</span>
+        <span>PurelyRemoteHub oturumu otomatik bağlanıyor…</span>
       </div>
     );
   }
@@ -443,8 +499,23 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
             Yönetici Oturumu Aç
           </h2>
           <p className="mt-1 text-xs text-[#6B6B55]">
-            Birimlerin canlı sıcaklık/nem değerlerini, açık TV &amp; klima durumlarını ve QR kumanda kısıtlamalarını yönetmek için `purely-remote-hub` hesabınızla giriş yapın.
+            Mevcut yönetim oturumunuzla otomatik bağlanabilir veya `purely-remote-hub` hesabınızla manuel giriş yapabilirsiniz.
           </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={ssoLoading || busy}
+          onClick={() => void attemptSsoSignIn(true)}
+          className="comus-btn-primary min-h-[44px] w-full"
+        >
+          {ssoLoading ? "Otomatik Bağlanıyor…" : "Mevcut Oturumla Otomatik Bağlan"}
+        </button>
+
+        <div className="flex items-center gap-2 text-[11px] text-[#6B6B55]">
+          <div className="h-px flex-1 bg-[#C8C4B0]" />
+          <span>veya e-posta ile</span>
+          <div className="h-px flex-1 bg-[#C8C4B0]" />
         </div>
 
         <form
@@ -453,6 +524,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
             e.preventDefault();
             void runAction("PurelyRemoteHub oturumu açıldı.", async () => {
               await signInWithEmailAndPassword(getPurelyRemoteAuth(), email.trim(), password);
+              setManualLogout(false);
             });
           }}
         >
@@ -477,8 +549,8 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
               className="comus-input min-h-[44px]"
             />
           </div>
-          <button type="submit" disabled={busy} className="comus-btn-primary min-h-[44px] w-full">
-            {busy ? "Bağlanıyor…" : "PurelyRemoteHub'a Bağlan"}
+          <button type="submit" disabled={busy} className="comus-btn-ghost min-h-[44px] w-full">
+            {busy ? "Bağlanıyor…" : "E-Posta ile Bağlan"}
           </button>
         </form>
       </div>
@@ -504,11 +576,14 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
         <div className="flex flex-wrap items-center gap-2">
           <span className="comus-badge">
             <span className="comus-badge-dot" />
-            {user.email}
+            {user.email || xeniosAuth?.currentUser?.email || "PurelyRemoteHub SSO"}
           </span>
           <button
             type="button"
-            onClick={() => void signOut(getPurelyRemoteAuth())}
+            onClick={() => {
+              setManualLogout(true);
+              void signOut(getPurelyRemoteAuth());
+            }}
             className="comus-btn-ghost min-h-[44px] text-xs text-[#9C4E24]"
           >
             Çıkış
