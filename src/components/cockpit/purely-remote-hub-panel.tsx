@@ -35,6 +35,7 @@ import {
   Link2,
   Loader2,
   Lock,
+  Moon,
   Plus,
   Power,
   QrCode,
@@ -170,6 +171,7 @@ interface RemoteUnit {
     updatedAt?: Timestamp;
   };
   doorSummary?: { anyOpen: boolean; sensorCount: number };
+  lightSummary?: { state: "bright" | "dark" };
   guestAccess?: {
     active: boolean;
     stayId: string | null;
@@ -1167,9 +1169,36 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         )}
                         {u.doorSummary?.anyOpen ? "Kapı Açık" : "Kapalı"}
                       </span>
+                      {(() => {
+                        const unitLight =
+                          u.lightSummary?.state ??
+                          (active ? bleSensors.find((s) => s.light)?.light ?? null : null);
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1 font-medium ${
+                              unitLight === "dark"
+                                ? "text-[#3B4A6B]"
+                                : unitLight === "bright"
+                                  ? "text-[#9C6B14]"
+                                  : "text-[#6B6B55]"
+                            }`}
+                          >
+                            {unitLight === "dark" ? (
+                              <Moon className="h-3.5 w-3.5" />
+                            ) : (
+                              <Sun className="h-3.5 w-3.5" />
+                            )}
+                            {unitLight === "dark"
+                              ? "Karanlık"
+                              : unitLight === "bright"
+                                ? "Aydınlık"
+                                : "Işık —"}
+                          </span>
+                        );
+                      })()}
                     </div>
 
-                    {/* Live AC & TV Power Status Badges */}
+                    {/* Live AC, TV & Custom Device (Lighting/IR Relay) Power Badges */}
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <span
                         className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
@@ -1191,6 +1220,23 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         <Tv className="h-3 w-3" />
                         {tvOn ? "TV Açık" : "TV Kapalı"}
                       </span>
+                      {(u.customDevices || []).map((cd) => {
+                        const isOn = cd.lastPowerState === true;
+                        return (
+                          <span
+                            key={cd.id}
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                              isOn
+                                ? "bg-[#B7791F] text-white"
+                                : "bg-[#EDE8DE] text-[#6B6B55]"
+                            }`}
+                          >
+                            <CustomDeviceIcon type={cd.type} className="h-3 w-3" />
+                            <span className="max-w-[110px] truncate">{cd.name}</span>
+                            <span>{cd.lastPowerState === null || cd.lastPowerState === undefined ? "" : isOn ? "Açık" : "Kapalı"}</span>
+                          </span>
+                        );
+                      })}
                     </div>
                   </button>
                 );
@@ -1254,7 +1300,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                 </div>
 
                 {/* Live Hairline Stats Grid */}
-                <div className="comus-hairline-grid grid-cols-2 sm:grid-cols-4">
+                <div className="comus-hairline-grid grid-cols-2 sm:grid-cols-5">
                   <div className="comus-hairline-cell !p-3">
                     <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Sıcaklık</div>
                     <div className="mt-1 text-lg font-semibold text-[#2C2C1A]">
@@ -1270,6 +1316,27 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         ? `%${Math.round(selectedUnit.climateState.humidity)}`
                         : "—"}
                     </div>
+                  </div>
+                  <div className="comus-hairline-cell !p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Ortam Işığı</div>
+                    {(() => {
+                      const st =
+                        selectedUnit.lightSummary?.state ??
+                        bleSensors.find((s) => s.light)?.light ??
+                        null;
+                      return (
+                        <div className="mt-1 flex items-center gap-1 text-sm font-semibold text-[#2C2C1A]">
+                          {st === "dark" ? (
+                            <Moon className="h-4 w-4 text-[#3B4A6B]" />
+                          ) : (
+                            <Sun className="h-4 w-4 text-[#9C6B14]" />
+                          )}
+                          <span>
+                            {st === "dark" ? "Karanlık" : st === "bright" ? "Aydınlık" : "—"}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
                   <div className="comus-hairline-cell !p-3">
                     <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Klima</div>
@@ -1528,8 +1595,8 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         <option value="ac_off">Klimayı Kapat</option>
                         <option value="ac_set">Klimayı Hedef Dereceye Ayarla</option>
                         <option value="tv_off">TV&apos;yi Kapat</option>
-                        <option value="custom_device_on">Özel Cihazı Aç (Aydınlatma / Panjur / Şömine…)</option>
-                        <option value="custom_device_off">Özel Cihazı Kapa (Aydınlatma / Panjur / Şömine…)</option>
+                        <option value="custom_device_on">Özel Cihazı Aç (IR Röle / Aydınlatma / Panjur…)</option>
+                        <option value="custom_device_off">Özel Cihazı Kapa (IR Röle / Aydınlatma / Panjur…)</option>
                         <option value="notify_manager">Yöneticiye Bildirim Gönder</option>
                       </select>
                       {scAction === "ac_set" && (
