@@ -588,7 +588,7 @@ export function GuestConciergeView({ initialHotelId, initialRoomId }: GuestConci
 
         {/* TAB 3: Category Catalog View — Smoked Midnight-Navy & Champagne-Gold Translucent Glass Style */}
         {activeTab === 'categories' && (
-          <div className="relative z-10 w-full max-w-full box-border grid grid-cols-2 xs:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 sm:gap-3.5 px-0.5 py-0.5 sm:p-3 mx-0">
+          <div className="relative z-10 w-full max-w-full min-h-[calc(100dvh-156px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] box-border grid grid-cols-2 xs:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 grid-rows-[auto] auto-rows-[minmax(108px,1fr)] gap-3 sm:gap-4 px-0.5 pt-1 pb-2 sm:p-3 mx-0 items-stretch">
             {/* SİZİN İÇİN SEÇTİKLERİMİZ — En Üst Sırada Header Altında Tam Genişlik Çerçeveli Rozet Buton */}
             <button
               type="button"
@@ -598,7 +598,7 @@ export function GuestConciergeView({ initialHotelId, initialRoomId }: GuestConci
                 setActiveTab('experiences');
                 scrollGuestToTop();
               }}
-              className="col-span-full w-full luxury-category-card px-3.5 py-2.5 sm:px-5 sm:py-3.5 flex items-center justify-between gap-2.5 group relative cursor-pointer"
+              className="col-span-full w-full luxury-category-card px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-2.5 group relative cursor-pointer"
             >
               <div className="flex items-center gap-3 min-w-0 relative z-10 text-left">
                 <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full luxury-category-plinth flex items-center justify-center shrink-0">
@@ -631,12 +631,12 @@ export function GuestConciergeView({ initialHotelId, initialRoomId }: GuestConci
                   setActiveTab('experiences');
                   scrollGuestToTop();
                 }}
-                className="luxury-category-card px-2.5 py-2 flex flex-col items-center text-center justify-center gap-1.5 min-h-[104px] sm:min-h-[144px] group relative cursor-pointer"
+                className="luxury-category-card px-3 py-2.5 flex flex-col items-center text-center justify-center gap-2 h-full min-h-0 group relative cursor-pointer"
               >
                 {/* Minimal Modern Monoline Category Icon */}
                 <div className="luxury-category-icon-stage shrink-0 flex items-center justify-center relative z-10">
                   {cat.customIcon ? (
-                    <div className="w-[52px] h-[52px] sm:w-[70px] sm:h-[70px] rounded-full luxury-category-plinth flex items-center justify-center p-1.5">
+                    <div className="w-[60px] h-[60px] sm:w-[72px] sm:h-[72px] rounded-full luxury-category-plinth flex items-center justify-center p-1.5">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={cat.customIcon}
@@ -645,7 +645,7 @@ export function GuestConciergeView({ initialHotelId, initialRoomId }: GuestConci
                       />
                     </div>
                   ) : (
-                    <LuxuryCategoryIcon categoryKey={cat.catKey || cat.rawKey} className="w-[52px] h-[52px] sm:w-[70px] sm:h-[70px]" />
+                    <LuxuryCategoryIcon categoryKey={cat.catKey || cat.rawKey} className="w-[60px] h-[60px] sm:w-[72px] sm:h-[72px]" />
                   )}
                 </div>
 

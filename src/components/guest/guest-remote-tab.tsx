@@ -26,6 +26,7 @@ import {
   RefreshCw,
   Snowflake,
   Sparkles,
+  Thermometer,
   Tv,
   Tv2,
   VolumeX,
@@ -79,11 +80,20 @@ interface GuestUnitDoc {
     doorOpenDelaySec: number;
   };
   pwaConfig?: {
+    showWeather?: boolean;
+    cityName?: string;
+    latitude?: number;
+    longitude?: number;
+    showClimateCard?: boolean;
     enableTvTab?: boolean;
     enableAcTab?: boolean;
     showSwingToggle?: boolean;
     showSleepToggle?: boolean;
     visibleTvButtons?: string[];
+  };
+  climateState?: {
+    temperature: number | null;
+    humidity: number | null;
   };
   doorSummary?: {
     anyOpen: boolean;
@@ -106,6 +116,28 @@ interface LearnedButton {
   label: string;
   category: "tv" | "ac" | "other";
 }
+
+interface WeatherChip {
+  temp: string;
+  label: string;
+  icon: string;
+}
+
+const WEATHER_CODES: Record<number, [string, string]> = {
+  0: ["Açık", "☀️"],
+  1: ["Az bulutlu", "🌤️"],
+  2: ["Parçalı bulutlu", "⛅"],
+  3: ["Kapalı", "☁️"],
+  45: ["Sisli", "🌫️"],
+  48: ["Sisli", "🌫️"],
+  51: ["Çisenti", "🌦️"],
+  61: ["Yağmurlu", "🌧️"],
+  63: ["Yağmurlu", "🌧️"],
+  65: ["Sağanak", "🌧️"],
+  71: ["Karlı", "🌨️"],
+  80: ["Sağanak", "🌦️"],
+  95: ["Fırtına", "⛈️"],
+};
 
 const FAN_ORDER: HvacFanSpeed[] = ["auto", "min", "low", "medium", "high", "max"];
 const STANDARD_TV_IDS = new Set([
@@ -173,6 +205,11 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
   const [swingOn, setSwingOn] = useState(false);
   const [sleepOn, setSleepOn] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [weather, setWeather] = useState<WeatherChip>({
+    temp: "--°",
+    label: "İstanbul",
+    icon: "☁️",
+  });
 
   const showBanner = useCallback((text: string, isError = false) => {
     setStatusBanner({ text, isError });
@@ -412,6 +449,42 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
   const pwaCfg = unit?.pwaConfig;
   const enableTvTab = pwaCfg?.enableTvTab ?? true;
   const enableAcTab = pwaCfg?.enableAcTab ?? true;
+  const showWeather = pwaCfg?.showWeather ?? true;
+  const showClimate = pwaCfg?.showClimateCard ?? true;
+  const weatherCity = pwaCfg?.cityName || "İstanbul";
+  const weatherLat = pwaCfg?.latitude ?? 41.01;
+  const weatherLon = pwaCfg?.longitude ?? 28.98;
+
+  useEffect(() => {
+    if (!showWeather || phase.kind !== "active") return;
+    let cancelled = false;
+    const loadWeather = async () => {
+      try {
+        const res = await fetch(
+          `https://api.open-meteo.com/v1/forecast?latitude=${weatherLat}&longitude=${weatherLon}&current=temperature_2m,weather_code&timezone=auto`
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (cancelled) return;
+        const c = data.current;
+        const code = typeof c?.weather_code === "number" ? c.weather_code : -1;
+        const [desc, emoji] = WEATHER_CODES[code] || ["", "🌡️"];
+        setWeather({
+          temp: `${Math.round(c.temperature_2m)}°`,
+          label: desc ? `${weatherCity} · ${desc}` : weatherCity,
+          icon: emoji,
+        });
+      } catch {
+        /* ignore weather fetch failure */
+      }
+    };
+    void loadWeather();
+    const t = window.setInterval(() => void loadWeather(), 900000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+    };
+  }, [showWeather, weatherCity, weatherLat, weatherLon, phase.kind]);
 
   useEffect(() => {
     if (view === "tv" && !enableTvTab && enableAcTab) setView("ac");
@@ -858,10 +931,10 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
         {/* VIEW 2: KLİMA KUMANDASI — Full-Height Sculpted Climate Control   */}
         {/* ================================================================ */}
         {view === "ac" && (
-          <div className="flex flex-1 flex-col justify-between pt-3 min-h-0">
+          <div className="flex flex-1 flex-col justify-between pt-2.5 min-h-0">
             {doorBlocksAc && (
-              <div className="mb-2 flex items-center gap-2 rounded-2xl bg-[#FDECEC] border border-[#E5B8B8] px-3 py-2 text-[11px] font-medium text-[#9E2A2B] shrink-0">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
+              <div className="mb-2 flex items-center gap-2 rounded-2xl bg-[#FDECEC] border border-[#E5B8B8] px-3 py-1.5 text-[11px] font-medium text-[#9E2A2B] shrink-0">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 <span>
                   {isTr
                     ? "Kapı/pencere açık — klimayı açmak için kapatın."
@@ -870,11 +943,65 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
               </div>
             )}
 
+            {/* Compact Proportional Weather + Room Climate Strip */}
+            {(showWeather || showClimate) && (
+              <div
+                className={`mb-2.5 grid shrink-0 items-center rounded-[18px] border border-white/85 bg-[#FAF7F0]/88 px-3 py-2 shadow-[0_4px_12px_rgba(68,54,32,0.06)] ${
+                  showWeather && showClimate ? "grid-cols-2 divide-x divide-[#DED6C6]" : "grid-cols-1"
+                }`}
+              >
+                {showWeather && (
+                  <div className="flex items-center gap-2 pr-2 min-w-0">
+                    <span className="text-[22px] leading-none shrink-0" aria-hidden="true">
+                      {weather.icon}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-[9px] font-bold uppercase tracking-[0.12em] text-[#7A6F5E]">
+                        {isTr ? "Hava Durumu" : "Weather"}
+                      </div>
+                      <div className="flex items-baseline gap-1.5 min-w-0">
+                        <span translate="no" className="notranslate text-[15px] font-extrabold text-[#1F4A2E] leading-tight">
+                          {weather.temp}
+                        </span>
+                        <span className="text-[10.5px] font-medium text-[#5A5042] truncate">
+                          {weather.label}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {showClimate && (
+                  <div className={`flex items-center justify-between gap-2 min-w-0 ${showWeather ? "pl-3" : ""}`}>
+                    <div className="min-w-0">
+                      <div className="text-[9px] font-bold uppercase tracking-[0.12em] text-[#7A6F5E]">
+                        {isTr ? "Oda Ortamı" : "Room Climate"}
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-2.5">
+                        <span translate="no" className="notranslate inline-flex items-center gap-0.5 text-[14.5px] font-extrabold text-[#1F4A2E] leading-tight">
+                          <Thermometer className="h-3.5 w-3.5 text-[#8C6D46]" />
+                          {typeof unit.climateState?.temperature === "number"
+                            ? `${unit.climateState.temperature.toFixed(1)}°`
+                            : "—"}
+                        </span>
+                        <span translate="no" className="notranslate inline-flex items-center gap-0.5 text-[13.5px] font-bold text-[#3E5C45] leading-tight">
+                          <Droplets className="h-3.5 w-3.5 text-[#8C6D46]" />
+                          {typeof unit.climateState?.humidity === "number"
+                            ? `%${Math.round(unit.climateState.humidity)}`
+                            : "—"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Hero Centerpiece: Sculpted Temperature Dial & Power */}
-            <div className="flex flex-1 flex-col justify-center rounded-[24px] border border-white/85 bg-[#FAF7F0]/90 px-5 py-4 shadow-[0_8px_22px_rgba(68,54,32,0.09),inset_0_1px_2px_#FFFFFF]">
+            <div className="flex flex-1 flex-col justify-center rounded-[22px] border border-white/85 bg-[#FAF7F0]/90 px-4 py-3 shadow-[0_8px_22px_rgba(68,54,32,0.09),inset_0_1px_2px_#FFFFFF]">
               <div className="flex items-center justify-between gap-2">
                 <span
-                  className={`rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-widest ${
+                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-widest ${
                     hvac.power
                       ? "bg-[#EAF3DE] text-[#1F4A2E]"
                       : "bg-[#EFE9DC] text-[#6B6153]"
@@ -882,12 +1009,12 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                 >
                   {hvac.power ? `${hvac.mode.toUpperCase()} · AÇIK` : "KAPALI"}
                 </span>
-                <span className="text-[11px] font-semibold text-[#7A6F5E]">
+                <span className="text-[10.5px] font-semibold text-[#7A6F5E]">
                   {hvac.minTempC}° – {hvac.maxTempC}°C
                 </span>
               </div>
 
-              <div className="my-auto flex items-center justify-between gap-3 py-3">
+              <div className="my-auto flex items-center justify-between gap-3 py-2">
                 <button
                   type="button"
                   aria-label="Sıcaklığı Düşür"
@@ -898,19 +1025,19 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                       `Klima · ${Math.max(hvac.minTempC, hvac.targetTempC - 1)}°C`
                     )
                   }
-                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] text-[#1F4A2E] shadow-[0_6px_14px_rgba(64,48,24,0.12)] active:scale-90 disabled:opacity-35 cursor-pointer"
+                  className="flex h-13 w-13 shrink-0 items-center justify-center rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] text-[#1F4A2E] shadow-[0_5px_12px_rgba(64,48,24,0.12)] active:scale-90 disabled:opacity-35 cursor-pointer"
                 >
-                  <Minus className="h-6 w-6 stroke-[2.2]" />
+                  <Minus className="h-5 w-5 stroke-[2.2]" />
                 </button>
 
                 <div className="text-center">
                   <div
                     translate="no"
-                    className="notranslate text-[54px] font-black leading-none tracking-tight text-[#1F4A2E]"
+                    className="notranslate text-[48px] font-black leading-none tracking-tight text-[#1F4A2E]"
                   >
                     {hvac.targetTempC}°
                   </div>
-                  <div className="mt-1 text-[11px] font-medium text-[#7A6F5E]">
+                  <div className="mt-0.5 text-[10.5px] font-medium text-[#7A6F5E]">
                     {isTr ? "Hedef Sıcaklık" : "Target Temp"}
                   </div>
                 </div>
@@ -925,9 +1052,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                       `Klima · ${Math.min(hvac.maxTempC, hvac.targetTempC + 1)}°C`
                     )
                   }
-                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] text-[#1F4A2E] shadow-[0_6px_14px_rgba(64,48,24,0.12)] active:scale-90 disabled:opacity-35 cursor-pointer"
+                  className="flex h-13 w-13 shrink-0 items-center justify-center rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] text-[#1F4A2E] shadow-[0_5px_12px_rgba(64,48,24,0.12)] active:scale-90 disabled:opacity-35 cursor-pointer"
                 >
-                  <Plus className="h-6 w-6 stroke-[2.2]" />
+                  <Plus className="h-5 w-5 stroke-[2.2]" />
                 </button>
               </div>
 
@@ -940,10 +1067,10 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                     hvac.power ? "Klima kapatıldı" : "Klima açıldı"
                   )
                 }
-                className={`flex h-[48px] w-full items-center justify-center gap-2 rounded-full text-xs font-bold tracking-wide transition active:scale-[0.98] disabled:opacity-45 cursor-pointer ${
+                className={`flex h-[44px] w-full items-center justify-center gap-2 rounded-full text-xs font-bold tracking-wide transition active:scale-[0.98] disabled:opacity-45 cursor-pointer ${
                   hvac.power
-                    ? "bg-gradient-to-b from-[#B33939] to-[#8F2425] text-white shadow-[0_6px_14px_rgba(143,36,37,0.28)]"
-                    : "bg-gradient-to-b from-[#295E3B] to-[#1A3F27] text-white shadow-[0_6px_14px_rgba(26,63,39,0.28)]"
+                    ? "bg-gradient-to-b from-[#B33939] to-[#8F2425] text-white shadow-[0_5px_12px_rgba(143,36,37,0.28)]"
+                    : "bg-gradient-to-b from-[#295E3B] to-[#1A3F27] text-white shadow-[0_5px_12px_rgba(26,63,39,0.28)]"
                 }`}
               >
                 <Power className="h-4 w-4" />
@@ -960,7 +1087,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
             </div>
 
             {/* Bottom Climate Controls */}
-            <div className="space-y-2.5 pt-3 shrink-0">
+            <div className="space-y-2 pt-2.5 shrink-0">
               {/* Mode Selector */}
               <div className="grid grid-cols-5 gap-1.5">
                 {modeChoices.map(({ id, label, icon: Icon }) => {

@@ -337,7 +337,7 @@ export function InRoomServices({ hotel, roomNumber, lang }: InRoomServicesProps)
     <div className="w-full max-w-full box-border touch-pan-y">
       {/* 2x4 (or multi-row) Grid of Softly Rounded Luxury Neomorphic / Glassmorphic Cards */}
       <div
-        className="relative z-10 w-full max-w-full box-border grid grid-cols-2 xs:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 sm:gap-3.5 px-0.5 pt-0 pb-1 sm:p-3 mx-0 items-stretch auto-rows-[minmax(102px,1fr)] sm:auto-rows-[minmax(140px,1fr)]"
+        className="relative z-10 w-full max-w-full min-h-[calc(100dvh-156px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] box-border grid grid-cols-2 xs:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4 px-0.5 pt-1 pb-2 sm:p-3 mx-0 items-stretch auto-rows-[minmax(108px,1fr)] sm:auto-rows-[minmax(144px,1fr)]"
       >
         {activeServices.map((item) => {
           const isEnabled = true;
@@ -355,13 +355,13 @@ export function InRoomServices({ hotel, roomNumber, lang }: InRoomServicesProps)
                   setCustomOption(item.options[0]);
                 }
               }}
-              className={`luxury-category-card px-2.5 py-1.5 flex flex-col items-center text-center justify-center gap-1 h-full min-h-0 group relative ${
+              className={`luxury-category-card px-3 py-2.5 flex flex-col items-center text-center justify-center gap-2 h-full min-h-0 group relative ${
                 isEnabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-50 grayscale'
               }`}
             >
               {/* Minimal Modern Monoline Icon */}
               <div className="luxury-category-icon-stage shrink-0 flex items-center justify-center relative z-10">
-                {renderServiceVisual(item, "w-[52px] h-[52px] sm:w-[70px] sm:h-[70px]")}
+                {renderServiceVisual(item, "w-[60px] h-[60px] sm:w-[72px] sm:h-[72px]")}
               </div>
 
               {/* Clean Modern Sans-Serif Card Label */}
