@@ -627,7 +627,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
   const tvTimerMins = remainingMinutes(unit?.autoOffTimers?.tvOffAt, nowMs);
 
   const shellHeightClass =
-    "h-[calc(100dvh-154px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-h-[450px] max-h-[700px]";
+    "h-[calc(100dvh-196px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-h-[410px] max-h-[650px]";
 
   if (phase.kind === "loading" || (phase.kind === "active" && !unit)) {
     return (
@@ -736,9 +736,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
   };
 
   return (
-    <section className={`w-full max-w-full overflow-hidden flex flex-col ${shellHeightClass}`}>
+    <section className={`w-full max-w-full overflow-hidden flex flex-col pb-1 ${shellHeightClass}`}>
       <div
-        className="relative mx-auto flex h-full w-full max-w-[430px] flex-1 flex-col justify-between rounded-[28px] border border-[rgba(224,184,102,0.52)] px-4 py-3.5 text-[#1F1E1A] shadow-[0_14px_34px_rgba(32,26,18,0.14),inset_0_1px_2px_rgba(255,255,255,0.88)] backdrop-blur-xl"
+        className="relative mx-auto flex h-full w-full max-w-[430px] flex-1 flex-col justify-between overflow-y-auto rounded-[26px] border border-[rgba(224,184,102,0.52)] px-3.5 py-2.5 text-[#1F1E1A] shadow-[0_14px_34px_rgba(32,26,18,0.14),inset_0_1px_2px_rgba(255,255,255,0.88)] backdrop-blur-xl"
         style={{
           background:
             "linear-gradient(165deg, rgba(251, 248, 241, 0.94) 0%, rgba(244, 238, 226, 0.92) 55%, rgba(238, 230, 214, 0.94) 100%)",
@@ -824,14 +824,14 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
         {/* VIEW 1: TV KUMANDASI — Sculptural Circular Wheel & Full-Height   */}
         {/* ================================================================ */}
         {view === "tv" && (
-          <div className="flex flex-1 flex-col justify-between pt-3 min-h-0">
+          <div className="flex flex-1 flex-col justify-between gap-1.5 pt-2 min-h-0">
             {/* Row 1: Power · Mute · Source */}
-            <div className="grid grid-cols-3 gap-2.5 shrink-0">
+            <div className="grid grid-cols-3 gap-2 shrink-0">
               {isBtnVisible("tv_power") && (
                 <button
                   type="button"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_power" }, "TV · Güç")}
-                  className="flex h-[48px] items-center justify-center gap-1.5 rounded-full bg-gradient-to-b from-[#B33939] to-[#8F2425] text-white text-xs font-semibold tracking-wide shadow-[0_6px_14px_rgba(143,36,37,0.28),inset_0_1px_1px_rgba(255,255,255,0.3)] active:scale-95 cursor-pointer"
+                  className="flex h-[44px] items-center justify-center gap-1.5 rounded-full bg-gradient-to-b from-[#B33939] to-[#8F2425] text-white text-xs font-semibold tracking-wide shadow-[0_6px_14px_rgba(143,36,37,0.28),inset_0_1px_1px_rgba(255,255,255,0.3)] active:scale-95 cursor-pointer"
                 >
                   <Power className="h-4 w-4" />
                   <span>{isTr ? "Güç" : "Power"}</span>
@@ -841,7 +841,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                 <button
                   type="button"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_mute" }, "TV · Sessiz")}
-                  className="flex h-[48px] items-center justify-center gap-1.5 rounded-full border border-white/80 bg-[#FAF7F0] text-xs font-semibold text-[#2A2620] shadow-[0_5px_12px_rgba(68,54,32,0.09),inset_0_1px_1px_#FFFFFF] active:scale-95 cursor-pointer"
+                  className="flex h-[44px] items-center justify-center gap-1.5 rounded-full border border-white/80 bg-[#FAF7F0] text-xs font-semibold text-[#2A2620] shadow-[0_5px_12px_rgba(68,54,32,0.09),inset_0_1px_1px_#FFFFFF] active:scale-95 cursor-pointer"
                 >
                   <VolumeX className="h-4 w-4 text-[#8C6D46]" />
                   <span>{isTr ? "Sessiz" : "Mute"}</span>
@@ -851,7 +851,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                 <button
                   type="button"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_source" }, "TV · Kaynak")}
-                  className="flex h-[48px] items-center justify-center gap-1.5 rounded-full border border-white/80 bg-[#FAF7F0] text-xs font-semibold text-[#2A2620] shadow-[0_5px_12px_rgba(68,54,32,0.09),inset_0_1px_1px_#FFFFFF] active:scale-95 cursor-pointer"
+                  className="flex h-[44px] items-center justify-center gap-1.5 rounded-full border border-white/80 bg-[#FAF7F0] text-xs font-semibold text-[#2A2620] shadow-[0_5px_12px_rgba(68,54,32,0.09),inset_0_1px_1px_#FFFFFF] active:scale-95 cursor-pointer"
                 >
                   <Tv2 className="h-4 w-4 text-[#8C6D46]" />
                   <span>{isTr ? "Kaynak" : "Source"}</span>
@@ -860,19 +860,19 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
             </div>
 
             {/* Hero Centerpiece: Sculptural Circular Touch Wheel */}
-            <div className="flex flex-1 items-center justify-center py-2">
-              <div className="relative h-[208px] w-[208px] rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] shadow-[0_14px_28px_rgba(64,48,24,0.14),inset_0_2px_4px_rgba(255,255,255,0.95)]">
+            <div className="flex flex-1 items-center justify-center py-1 min-h-0">
+              <div className="relative h-[clamp(148px,24dvh,196px)] w-[clamp(148px,24dvh,196px)] rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] shadow-[0_14px_28px_rgba(64,48,24,0.14),inset_0_2px_4px_rgba(255,255,255,0.95)]">
                 {/* Subtle Inner Track Ring */}
-                <div className="pointer-events-none absolute inset-[14px] rounded-full border border-[#D7CCB8]/55" />
+                <div className="pointer-events-none absolute inset-[12px] rounded-full border border-[#D7CCB8]/55" />
 
                 {/* UP */}
                 <button
                   type="button"
                   aria-label="Yukarı"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_up" }, "TV · Yukarı")}
-                  className="absolute left-1/2 top-2 flex h-[52px] w-[76px] -translate-x-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
+                  className="absolute left-1/2 top-1 flex h-[44px] w-[64px] -translate-x-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
                 >
-                  <ChevronUp className="h-6 w-6 stroke-[2]" />
+                  <ChevronUp className="h-5 w-5 stroke-[2.2]" />
                 </button>
 
                 {/* DOWN */}
@@ -880,9 +880,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   type="button"
                   aria-label="Aşağı"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_down" }, "TV · Aşağı")}
-                  className="absolute bottom-2 left-1/2 flex h-[52px] w-[76px] -translate-x-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
+                  className="absolute bottom-1 left-1/2 flex h-[44px] w-[64px] -translate-x-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
                 >
-                  <ChevronDown className="h-6 w-6 stroke-[2]" />
+                  <ChevronDown className="h-5 w-5 stroke-[2.2]" />
                 </button>
 
                 {/* LEFT */}
@@ -890,9 +890,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   type="button"
                   aria-label="Sol"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_left" }, "TV · Sol")}
-                  className="absolute left-2 top-1/2 flex h-[76px] w-[52px] -translate-y-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
+                  className="absolute left-1 top-1/2 flex h-[64px] w-[44px] -translate-y-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
                 >
-                  <ChevronLeft className="h-6 w-6 stroke-[2]" />
+                  <ChevronLeft className="h-5 w-5 stroke-[2.2]" />
                 </button>
 
                 {/* RIGHT */}
@@ -900,9 +900,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   type="button"
                   aria-label="Sağ"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_right" }, "TV · Sağ")}
-                  className="absolute right-2 top-1/2 flex h-[76px] w-[52px] -translate-y-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
+                  className="absolute right-1 top-1/2 flex h-[64px] w-[44px] -translate-y-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
                 >
-                  <ChevronRight className="h-6 w-6 stroke-[2]" />
+                  <ChevronRight className="h-5 w-5 stroke-[2.2]" />
                 </button>
 
                 {/* Center Raised Sculpted OK Disc */}
@@ -910,7 +910,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   type="button"
                   translate="no"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_ok" }, "TV · OK")}
-                  className="notranslate absolute left-1/2 top-1/2 flex h-[76px] w-[76px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-gradient-to-b from-[#295E3B] to-[#1A3F27] text-sm font-bold tracking-[0.14em] text-[#FAF8F3] ring-4 ring-[#F6F1E7] shadow-[0_8px_18px_rgba(26,63,39,0.34),inset_0_1px_1px_rgba(255,255,255,0.28)] active:scale-95 cursor-pointer"
+                  className="notranslate absolute left-1/2 top-1/2 flex h-[clamp(56px,9.5dvh,72px)] w-[clamp(56px,9.5dvh,72px)] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-gradient-to-b from-[#295E3B] to-[#1A3F27] text-xs font-bold tracking-[0.14em] text-[#FAF8F3] ring-4 ring-[#F6F1E7] shadow-[0_8px_18px_rgba(26,63,39,0.34),inset_0_1px_1px_rgba(255,255,255,0.28)] active:scale-95 cursor-pointer"
                 >
                   OK
                 </button>
@@ -918,14 +918,14 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
             </div>
 
             {/* Bottom Control Cluster */}
-            <div className="space-y-2.5 shrink-0">
+            <div className="space-y-2 shrink-0">
               {/* Row 2: Back · Home · Menu */}
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-3 gap-2">
                 {isBtnVisible("tv_back") && (
                   <button
                     type="button"
                     onClick={() => void sendCommand({ target: "tv", buttonName: "tv_back" }, "TV · Geri")}
-                    className="flex h-[46px] items-center justify-center gap-1.5 rounded-full border border-white/80 bg-[#FAF7F0] text-xs font-semibold text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.08)] active:scale-95 cursor-pointer"
+                    className="flex h-[44px] items-center justify-center gap-1.5 rounded-full border border-white/80 bg-[#FAF7F0] text-xs font-semibold text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.08)] active:scale-95 cursor-pointer"
                   >
                     <ArrowLeft className="h-4 w-4 text-[#8C6D46]" />
                     <span>{isTr ? "Geri" : "Back"}</span>
@@ -935,7 +935,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   <button
                     type="button"
                     onClick={() => void sendCommand({ target: "tv", buttonName: "tv_home" }, "TV · Ana Menü")}
-                    className="flex h-[46px] items-center justify-center gap-1.5 rounded-full border border-white/80 bg-[#FAF7F0] text-xs font-semibold text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.08)] active:scale-95 cursor-pointer"
+                    className="flex h-[44px] items-center justify-center gap-1.5 rounded-full border border-white/80 bg-[#FAF7F0] text-xs font-semibold text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.08)] active:scale-95 cursor-pointer"
                   >
                     <Home className="h-4 w-4 text-[#8C6D46]" />
                     <span>{isTr ? "Ana" : "Home"}</span>
@@ -945,7 +945,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   <button
                     type="button"
                     onClick={() => void sendCommand({ target: "tv", buttonName: "tv_menu" }, "TV · Menü")}
-                    className="flex h-[46px] items-center justify-center gap-1.5 rounded-full border border-white/80 bg-[#FAF7F0] text-xs font-semibold text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.08)] active:scale-95 cursor-pointer"
+                    className="flex h-[44px] items-center justify-center gap-1.5 rounded-full border border-white/80 bg-[#FAF7F0] text-xs font-semibold text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.08)] active:scale-95 cursor-pointer"
                   >
                     <Menu className="h-4 w-4 text-[#8C6D46]" />
                     <span>{isTr ? "Menü" : "Menu"}</span>
@@ -954,8 +954,8 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
               </div>
 
               {/* Row 3: Twin Ergonomic Rocker Capsules (SES & KANAL) */}
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="flex h-[52px] items-center justify-between rounded-full border border-white/80 bg-[#FAF7F0] px-1.5 shadow-[0_5px_12px_rgba(68,54,32,0.09),inset_0_1px_1px_#FFFFFF]">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex h-[48px] items-center justify-between rounded-full border border-white/80 bg-[#FAF7F0] px-1.5 shadow-[0_5px_12px_rgba(68,54,32,0.09),inset_0_1px_1px_#FFFFFF]">
                   <button
                     type="button"
                     aria-label="Ses Azalt"
@@ -977,7 +977,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   </button>
                 </div>
 
-                <div className="flex h-[52px] items-center justify-between rounded-full border border-white/80 bg-[#FAF7F0] px-1.5 shadow-[0_5px_12px_rgba(68,54,32,0.09),inset_0_1px_1px_#FFFFFF]">
+                <div className="flex h-[48px] items-center justify-between rounded-full border border-white/80 bg-[#FAF7F0] px-1.5 shadow-[0_5px_12px_rgba(68,54,32,0.09),inset_0_1px_1px_#FFFFFF]">
                   <button
                     type="button"
                     aria-label="Önceki Kanal"
@@ -1053,9 +1053,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
         {/* VIEW 2: KLİMA KUMANDASI — Full-Height Sculpted Climate Control   */}
         {/* ================================================================ */}
         {view === "ac" && (
-          <div className="flex flex-1 flex-col justify-between pt-2.5 min-h-0">
+          <div className="flex flex-1 flex-col justify-between gap-1.5 pt-2 min-h-0">
             {doorBlocksAc && (
-              <div className="mb-2 flex items-center gap-2 rounded-2xl bg-[#FDECEC] border border-[#E5B8B8] px-3 py-1.5 text-[11px] font-medium text-[#9E2A2B] shrink-0">
+              <div className="flex items-center gap-2 rounded-2xl bg-[#FDECEC] border border-[#E5B8B8] px-3 py-1.5 text-[11px] font-medium text-[#9E2A2B] shrink-0">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 <span>
                   {isTr
@@ -1068,7 +1068,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
             {/* Compact Proportional Weather + Room Climate Strip */}
             {(showWeather || showClimate) && (
               <div
-                className={`mb-2.5 grid shrink-0 items-center rounded-[18px] border border-white/85 bg-[#FAF7F0]/88 px-3 py-2 shadow-[0_4px_12px_rgba(68,54,32,0.06)] ${
+                className={`grid shrink-0 items-center rounded-[16px] border border-white/85 bg-[#FAF7F0]/88 px-3 py-1.5 shadow-[0_4px_12px_rgba(68,54,32,0.06)] ${
                   showWeather && showClimate ? "grid-cols-2 divide-x divide-[#DED6C6]" : "grid-cols-1"
                 }`}
               >
@@ -1120,7 +1120,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
             )}
 
             {/* Hero Centerpiece: Sculpted Temperature Dial & Power */}
-            <div className="flex flex-1 flex-col justify-center rounded-[22px] border border-white/85 bg-[#FAF7F0]/90 px-4 py-3 shadow-[0_8px_22px_rgba(68,54,32,0.09),inset_0_1px_2px_#FFFFFF]">
+            <div className="flex flex-1 flex-col justify-center rounded-[20px] border border-white/85 bg-[#FAF7F0]/90 px-3.5 py-2 shadow-[0_8px_22px_rgba(68,54,32,0.09),inset_0_1px_2px_#FFFFFF] min-h-0">
               <div className="flex items-center justify-between gap-2">
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-widest ${
@@ -1136,7 +1136,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                 </span>
               </div>
 
-              <div className="my-auto flex items-center justify-between gap-3 py-2">
+              <div className="my-auto flex items-center justify-between gap-3 py-1">
                 <button
                   type="button"
                   aria-label="Sıcaklığı Düşür"
@@ -1147,7 +1147,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                       `Klima · ${Math.max(hvac.minTempC, hvac.targetTempC - 1)}°C`
                     )
                   }
-                  className="flex h-13 w-13 shrink-0 items-center justify-center rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] text-[#1F4A2E] shadow-[0_5px_12px_rgba(64,48,24,0.12)] active:scale-90 disabled:opacity-35 cursor-pointer"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] text-[#1F4A2E] shadow-[0_5px_12px_rgba(64,48,24,0.12)] active:scale-90 disabled:opacity-35 cursor-pointer"
                 >
                   <Minus className="h-5 w-5 stroke-[2.2]" />
                 </button>
@@ -1155,11 +1155,11 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                 <div className="text-center">
                   <div
                     translate="no"
-                    className="notranslate text-[48px] font-black leading-none tracking-tight text-[#1F4A2E]"
+                    className="notranslate text-[clamp(34px,6dvh,46px)] font-black leading-none tracking-tight text-[#1F4A2E]"
                   >
                     {hvac.targetTempC}°
                   </div>
-                  <div className="mt-0.5 text-[10.5px] font-medium text-[#7A6F5E]">
+                  <div className="mt-0.5 text-[10px] font-medium text-[#7A6F5E]">
                     {isTr ? "Hedef Sıcaklık" : "Target Temp"}
                   </div>
                 </div>
@@ -1174,7 +1174,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                       `Klima · ${Math.min(hvac.maxTempC, hvac.targetTempC + 1)}°C`
                     )
                   }
-                  className="flex h-13 w-13 shrink-0 items-center justify-center rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] text-[#1F4A2E] shadow-[0_5px_12px_rgba(64,48,24,0.12)] active:scale-90 disabled:opacity-35 cursor-pointer"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] text-[#1F4A2E] shadow-[0_5px_12px_rgba(64,48,24,0.12)] active:scale-90 disabled:opacity-35 cursor-pointer"
                 >
                   <Plus className="h-5 w-5 stroke-[2.2]" />
                 </button>
@@ -1189,7 +1189,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                     hvac.power ? "Klima kapatıldı" : "Klima açıldı"
                   )
                 }
-                className={`flex h-[44px] w-full items-center justify-center gap-2 rounded-full text-xs font-bold tracking-wide transition active:scale-[0.98] disabled:opacity-45 cursor-pointer ${
+                className={`flex h-[42px] w-full items-center justify-center gap-2 rounded-full text-xs font-bold tracking-wide transition active:scale-[0.98] disabled:opacity-45 cursor-pointer ${
                   hvac.power
                     ? "bg-gradient-to-b from-[#B33939] to-[#8F2425] text-white shadow-[0_5px_12px_rgba(143,36,37,0.28)]"
                     : "bg-gradient-to-b from-[#295E3B] to-[#1A3F27] text-white shadow-[0_5px_12px_rgba(26,63,39,0.28)]"
@@ -1209,7 +1209,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
             </div>
 
             {/* Bottom Climate Controls */}
-            <div className="space-y-2 pt-2.5 shrink-0">
+            <div className="space-y-1.5 pt-1 shrink-0">
               {/* Mode Selector */}
               <div className="grid grid-cols-5 gap-1.5">
                 {modeChoices.map(({ id, label, icon: Icon }) => {
@@ -1221,13 +1221,13 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                       type="button"
                       disabled={!allowed || doorBlocksAc}
                       onClick={() => sendHvac({ power: true, mode: id }, `Klima · ${label}`)}
-                      className={`flex h-[52px] flex-col items-center justify-center gap-1 rounded-2xl text-[10.5px] font-semibold transition active:scale-95 disabled:opacity-35 cursor-pointer ${
+                      className={`flex h-[46px] flex-col items-center justify-center gap-0.5 rounded-2xl text-[10px] font-semibold transition active:scale-95 disabled:opacity-35 cursor-pointer ${
                         active
                           ? "bg-[#1F4A2E] text-white shadow-[0_5px_12px_rgba(31,74,46,0.26)]"
                           : "border border-white/80 bg-[#FAF7F0] text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.07)]"
                       }`}
                     >
-                      <Icon className="h-4 w-4" />
+                      <Icon className="h-3.5 w-3.5" />
                       <span>{label}</span>
                     </button>
                   );
@@ -1246,7 +1246,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                       type="button"
                       disabled={!hvac.power || !allowed}
                       onClick={() => sendHvac({ fanSpeed: fc.id }, `Klima · Fan ${fc.label}`)}
-                      className={`h-[38px] rounded-full text-xs font-semibold transition active:scale-95 disabled:opacity-35 cursor-pointer ${
+                      className={`h-[36px] rounded-full text-xs font-semibold transition active:scale-95 disabled:opacity-35 cursor-pointer ${
                         active
                           ? "bg-[#1F4A2E] text-white shadow-xs"
                           : "text-[#5A5042] hover:text-[#1F1E1A]"
@@ -1260,7 +1260,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
 
               {/* Swing & Sleep Pills */}
               {((pwaCfg?.showSwingToggle ?? true) || (pwaCfg?.showSleepToggle ?? true)) && (
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-2">
                   {(pwaCfg?.showSwingToggle ?? true) && (
                     <button
                       type="button"
@@ -1270,7 +1270,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                         setSwingOn(next);
                         sendHvac({}, next ? "Salınım açıldı" : "Salınım kapatıldı");
                       }}
-                      className={`flex h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition active:scale-95 disabled:opacity-40 cursor-pointer ${
+                      className={`flex h-[40px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition active:scale-95 disabled:opacity-40 cursor-pointer ${
                         swingOn
                           ? "bg-[#1F4A2E] text-white shadow-sm"
                           : "border border-white/80 bg-[#FAF7F0] text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.07)]"
@@ -1292,7 +1292,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                           next ? "Sessiz uyku modu" : "Normal mod"
                         );
                       }}
-                      className={`flex h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition active:scale-95 disabled:opacity-40 cursor-pointer ${
+                      className={`flex h-[40px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition active:scale-95 disabled:opacity-40 cursor-pointer ${
                         sleepOn
                           ? "bg-[#1F4A2E] text-white shadow-sm"
                           : "border border-white/80 bg-[#FAF7F0] text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.07)]"
@@ -1519,7 +1519,7 @@ function CollapsibleAutoOffButton({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`flex h-[46px] w-full items-center justify-between rounded-full px-4 text-xs font-semibold transition active:scale-[0.99] cursor-pointer ${
+        className={`flex h-[44px] w-full items-center justify-between rounded-full px-4 text-xs font-semibold transition active:scale-[0.99] cursor-pointer ${
           activeMinutes
             ? "border border-[#C0DD97] bg-[#EAF3DE] text-[#1F4A2E] shadow-xs"
             : "border border-white/80 bg-[#FAF7F0] text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.08)]"
