@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { signInWithCustomToken, signOut } from "firebase/auth";
 import { collection, doc, onSnapshot, type Timestamp } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
@@ -207,7 +207,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
 
   const [unit, setUnit] = useState<GuestUnitDoc | null>(null);
   const [learnedButtons, setLearnedButtons] = useState<LearnedButton[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [inFlightCount, setInFlightCount] = useState(0);
+  const [statusBanner, setStatusBanner] = useState<{ text: string; isError?: boolean } | null>(null);
+  const statusTimeoutRef = useRef<number | null>(null);
   const [swingOn, setSwingOn] = useState(false);
   const [sleepOn, setSleepOn] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -217,6 +219,18 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
     icon: "☁️",
     extra: "",
   });
+
+  const showBanner = useCallback((text: string, isError = false) => {
+    setStatusBanner({ text, isError });
+    if (statusTimeoutRef.current) window.clearTimeout(statusTimeoutRef.current);
+    statusTimeoutRef.current = window.setTimeout(() => setStatusBanner(null), 2400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (statusTimeoutRef.current) window.clearTimeout(statusTimeoutRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30000);
@@ -238,25 +252,37 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
     });
   }, [hotel.rooms, roomNumber]);
 
+  // Keep fallback QR URL in a ref so XeniosStore hotel refreshes NEVER tear down or reconnect the active remote session
+  const fallbackQrRef = useRef<string | null>(null);
+  fallbackQrRef.current =
+    matchedRoom?.remoteHub?.enabled && matchedRoom.remoteHub.activeQrUrl
+      ? matchedRoom.remoteHub.activeQrUrl
+      : null;
+
+  const isTrRef = useRef(isTr);
+  isTrRef.current = isTr;
+
+  const hotelId = (hotel?.id || "").trim();
+  const roomKey = (roomNumber || "").trim();
+
   const connectRoomSession = useCallback(async () => {
+    const tr = isTrRef.current;
     if (!isPurelyRemoteConfigured) {
       setPhase({
         kind: "locked",
-        title: isTr ? "Bağlantı Yapılandırılmadı" : "Remote Not Configured",
-        message: isTr
+        title: tr ? "Bağlantı Yapılandırılmadı" : "Remote Not Configured",
+        message: tr
           ? "Akıllı kumanda servisi şu an yapılandırılmamış."
           : "Smart remote service is not configured.",
       });
       return;
     }
 
-    const hotelId = (hotel?.id || "").trim();
-    const roomKey = (roomNumber || "").trim();
     if (!hotelId || !roomKey) {
       setPhase({
         kind: "locked",
-        title: isTr ? "Oda Bulunamadı" : "Room Not Found",
-        message: isTr
+        title: tr ? "Oda Bulunamadı" : "Room Not Found",
+        message: tr
           ? "Lütfen odanızdaki QR kodu tekrar okutun."
           : "Please scan your room QR code again.",
       });
@@ -274,20 +300,20 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
       if (res.ok) {
         const data = (await res.json()) as { active?: boolean; qrUrl?: string | null };
         activeQrUrl = data.active && data.qrUrl ? data.qrUrl : null;
-      } else if (matchedRoom?.remoteHub?.enabled && matchedRoom.remoteHub.activeQrUrl) {
-        activeQrUrl = matchedRoom.remoteHub.activeQrUrl;
+      } else if (fallbackQrRef.current) {
+        activeQrUrl = fallbackQrRef.current;
       }
     } catch {
-      if (matchedRoom?.remoteHub?.enabled && matchedRoom.remoteHub.activeQrUrl) {
-        activeQrUrl = matchedRoom.remoteHub.activeQrUrl;
+      if (fallbackQrRef.current) {
+        activeQrUrl = fallbackQrRef.current;
       }
     }
 
     if (!activeQrUrl) {
       setPhase({
         kind: "locked",
-        title: isTr ? "Akıllı Kumanda Aktif Değil" : "Smart Remote Unavailable",
-        message: isTr
+        title: tr ? "Akıllı Kumanda Aktif Değil" : "Smart Remote Unavailable",
+        message: tr
           ? "Bu birim için akıllı TV/Klima kumandası henüz aktif edilmemiş veya check-out saatiniz dolmuş."
           : "Smart TV & AC remote is not active for this unit or your check-out time has passed.",
       });
@@ -298,8 +324,8 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
     if (!parsed) {
       setPhase({
         kind: "locked",
-        title: isTr ? "Geçersiz Oda Bağlantısı" : "Invalid Room Link",
-        message: isTr
+        title: tr ? "Geçersiz Oda Bağlantısı" : "Invalid Room Link",
+        message: tr
           ? "Oda kumanda oturumu geçersiz. Lütfen resepsiyonla iletişime geçin."
           : "Room remote session is invalid. Please contact reception.",
       });
@@ -330,25 +356,25 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
       });
     } catch (err: unknown) {
       const rawMsg = err instanceof Error ? err.message : "";
-      let message = isTr
+      let message = tr
         ? "Kumanda oturumu doğrulanamadı. Lütfen tekrar deneyin."
         : "Unable to verify remote session. Please try again.";
       if (rawMsg.includes("check-in")) {
-        message = isTr
+        message = tr
           ? "Oda kumandası check-in saatiniz başladığında otomatik açılacaktır."
           : "Remote access activates at your scheduled check-in time.";
       } else if (rawMsg.includes("ended") || rawMsg.includes("closed")) {
-        message = isTr
+        message = tr
           ? "Check-out saatiniz dolduğu için oda kumandasına erişim kapatılmıştır."
           : "Remote access has closed after check-out.";
       }
       setPhase({
         kind: "locked",
-        title: isTr ? "Erişim Kilitli" : "Access Locked",
+        title: tr ? "Erişim Kilitli" : "Access Locked",
         message,
       });
     }
-  }, [hotel?.id, roomNumber, matchedRoom, isTr]);
+  }, [hotelId, roomKey]);
 
   useEffect(() => {
     void connectRoomSession();
@@ -477,29 +503,34 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
 
   const sendCommand = useCallback(
     async (payload: Record<string, unknown>, feedbackText?: string) => {
-      setBusy(true);
+      if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+        try {
+          navigator.vibrate(14);
+        } catch {}
+      }
+      if (feedbackText) {
+        showBanner(feedbackText, false);
+      }
+      setInFlightCount((c) => c + 1);
       try {
         const fn = httpsCallable<
           Record<string, unknown>,
           { wasClamped?: boolean; clampReasons?: string[] }
         >(getPurelyRemoteGuestFunctions(), "sendGuestRemoteCommand");
         const { data } = await fn(payload);
-        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
-          navigator.vibrate(14);
-        }
         if (data?.wasClamped && data.clampReasons?.length) {
+          showBanner(data.clampReasons[0], false);
           toast.info(data.clampReasons[0]);
-        } else if (feedbackText) {
-          toast.success(feedbackText);
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Komut gönderilemedi.";
+        showBanner(msg, true);
         toast.error(msg);
       } finally {
-        setBusy(false);
+        setInFlightCount((c) => Math.max(0, c - 1));
       }
     },
-    []
+    [showBanner]
   );
 
   // Checkout countdown
@@ -537,8 +568,8 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
   // Loading / Locked states
   if (phase.kind === "loading" || (phase.kind === "active" && !unit)) {
     return (
-      <section className="w-full max-w-full pb-28">
-        <div className="rounded-[24px] border border-[#DDD8CC] bg-[#F4F1EA] p-10 text-center shadow-[0_10px_28px_rgba(32,26,18,0.08)]">
+      <section className="w-full max-w-full pb-2">
+        <div className="rounded-[24px] border border-[#DDD8CC] bg-[#F4F1EA] p-8 text-center shadow-[0_10px_28px_rgba(32,26,18,0.08)]">
           <Loader2 className="mx-auto h-6 w-6 animate-spin text-[#1F4A2E]" />
           <p className="mt-3 font-luxury-sans text-xs font-medium text-[#5C4938]">
             {isTr ? "Akıllı oda kumandası bağlanıyor…" : "Connecting smart room remote…"}
@@ -550,7 +581,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
 
   if (phase.kind === "locked" || !unit) {
     return (
-      <section className="w-full max-w-full pb-28">
+      <section className="w-full max-w-full pb-2">
         <div className="luxury-service-card rounded-[24px] p-6 text-center space-y-3">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F3E3D8] text-[#9C4E24]">
             <Lock className="h-5 w-5" aria-hidden="true" />
@@ -615,20 +646,41 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
       hvac.maxTempC
     );
     const fanSpeed = next.fanSpeed ?? hvac.fanSpeed;
+
+    // Instant optimistic UI update (reconciles with Firestore onSnapshot)
+    setUnit((prev) =>
+      prev
+        ? {
+            ...prev,
+            hvacConfig: {
+              ...prev.hvacConfig,
+              power,
+              mode,
+              targetTempC: tempC,
+              fanSpeed,
+            },
+          }
+        : prev
+    );
+
+    const feedback =
+      label ||
+      (power ? `Klima · ${tempC}°C (${mode.toUpperCase()})` : "Klima · Kapalı");
+
     void sendCommand(
       { target: "hvac", power, mode, tempC, fanSpeed, turbo: false },
-      label
+      feedback
     );
   };
 
   return (
-    <section className="w-full max-w-full overflow-x-hidden pb-28">
-      <div className="mx-auto w-full max-w-[440px] rounded-[26px] border border-[rgba(230,185,75,0.42)] bg-[#F4F1EA] p-4 text-[#20201C] shadow-[0_12px_32px_rgba(32,26,18,0.12)]">
+    <section className="w-full max-w-full overflow-x-hidden pb-2">
+      <div className="mx-auto w-full max-w-[440px] rounded-[24px] border border-[rgba(230,185,75,0.42)] bg-[#F4F1EA] p-3 text-[#20201C] shadow-[0_10px_28px_rgba(32,26,18,0.11)]">
         {/* Top Segmented Switcher: Özet | TV | Klima */}
         <div
           role="tablist"
           aria-label="Kumanda görünümü"
-          className="mb-4 grid grid-cols-3 gap-1.5 rounded-[18px] bg-[#E8E4DA] p-1 shadow-[inset_2px_2px_5px_#D6D1C4,inset_-2px_-2px_5px_#FFFFFF]"
+          className="mb-3 grid grid-cols-3 gap-1.5 rounded-[16px] bg-[#E8E4DA] p-1 shadow-[inset_2px_2px_5px_#D6D1C4,inset_-2px_-2px_5px_#FFFFFF]"
         >
           <button
             type="button"
@@ -680,11 +732,27 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
           )}
         </div>
 
+        {/* Live Tactile Command Confirmation Pill */}
+        {statusBanner && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`mb-2.5 flex items-center justify-between gap-2 rounded-[14px] px-3 py-1.5 text-[11.5px] font-semibold ${
+              statusBanner.isError
+                ? "bg-[#FDECEC] border border-[#E5B8B8] text-[#9E2A2B]"
+                : "bg-[#EAF3DE] border border-[#C0DD97] text-[#1F4A2E]"
+            }`}
+          >
+            <span className="truncate">{statusBanner.text}</span>
+            {inFlightCount > 0 && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
+          </div>
+        )}
+
         {/* ================================================================ */}
         {/* VIEW 1: ODA ÖZETİ (Hava Durumu, Ortam, Check-Out + Hızlı Geçiş) */}
         {/* ================================================================ */}
         {view === "overview" && (
-          <div className="space-y-3.5">
+          <div className="space-y-2.5">
             <div className="px-0.5">
               <div className="text-[22px] font-black tracking-tight text-[#1F4A2E] leading-none">
                 {pwaCfg?.hotelTitle || "PURELY / REMOTE"}
@@ -848,15 +916,14 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
         {/* VIEW 2: TV KUMANDASI (Yalnızca İşlevsel Tuşlar + Oto Kapatma)   */}
         {/* ================================================================ */}
         {view === "tv" && (
-          <div className="space-y-4">
+          <div className="space-y-2.5">
             {/* Üst Satır: Güç · Sessiz · Kaynak */}
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-3 gap-2">
               {isBtnVisible("tv_power") && (
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_power" }, "TV güç sinyali gönderildi")}
-                  className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-[18px] bg-[#9E2A2B] text-white text-xs font-bold shadow-[0_6px_14px_rgba(158,42,43,0.28)] active:scale-95 disabled:opacity-50"
+                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_power" }, "TV · Güç gönderildi")}
+                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-[16px] bg-[#9E2A2B] text-white text-xs font-bold shadow-[0_5px_12px_rgba(158,42,43,0.28)] active:scale-95"
                 >
                   <Power className="h-4 w-4" />
                   <span>Güç</span>
@@ -865,9 +932,8 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
               {isBtnVisible("tv_mute") && (
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_mute" })}
-                  className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-[18px] bg-[#F7F4EE] text-xs font-semibold text-[#20201C] shadow-[5px_5px_12px_#DDD8CC,-5px_-5px_12px_#FFFFFF] active:scale-95 disabled:opacity-50"
+                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_mute" }, "TV · Sessiz")}
+                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-[16px] bg-[#F7F4EE] text-xs font-semibold text-[#20201C] shadow-[4px_4px_10px_#DDD8CC,-4px_-4px_10px_#FFFFFF] active:scale-95"
                 >
                   <VolumeX className="h-4 w-4 text-[#1F4A2E]" />
                   <span>Sessiz</span>
@@ -876,9 +942,8 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
               {isBtnVisible("tv_source") && (
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_source" })}
-                  className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-[18px] bg-[#F7F4EE] text-xs font-semibold text-[#20201C] shadow-[5px_5px_12px_#DDD8CC,-5px_-5px_12px_#FFFFFF] active:scale-95 disabled:opacity-50"
+                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_source" }, "TV · Kaynak")}
+                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-[16px] bg-[#F7F4EE] text-xs font-semibold text-[#20201C] shadow-[4px_4px_10px_#DDD8CC,-4px_-4px_10px_#FFFFFF] active:scale-95"
                 >
                   <Tv2 className="h-4 w-4 text-[#1F4A2E]" />
                   <span>Kaynak</span>
@@ -887,67 +952,61 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
             </div>
 
             {/* Tactile D-Pad */}
-            <div className="mx-auto grid w-[228px] grid-cols-3 grid-rows-3 gap-2 rounded-[36px] bg-[#ECE8DF] p-3 shadow-[inset_4px_4px_10px_#D8D2C5,inset_-4px_-4px_10px_#FFFFFF]">
+            <div className="mx-auto grid w-[204px] grid-cols-3 grid-rows-3 gap-1.5 rounded-[32px] bg-[#ECE8DF] p-2.5 shadow-[inset_4px_4px_10px_#D8D2C5,inset_-4px_-4px_10px_#FFFFFF]">
               <div />
               <button
                 type="button"
                 aria-label="Yukarı"
-                disabled={busy}
-                onClick={() => void sendCommand({ target: "tv", buttonName: "tv_up" })}
-                className="flex h-[58px] items-center justify-center rounded-2xl bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
+                onClick={() => void sendCommand({ target: "tv", buttonName: "tv_up" }, "TV · Yukarı")}
+                className="flex h-[50px] items-center justify-center rounded-2xl bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
               >
-                <ChevronUp className="h-6 w-6" />
+                <ChevronUp className="h-5 w-5" />
               </button>
               <div />
 
               <button
                 type="button"
                 aria-label="Sol"
-                disabled={busy}
-                onClick={() => void sendCommand({ target: "tv", buttonName: "tv_left" })}
-                className="flex h-[58px] items-center justify-center rounded-2xl bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
+                onClick={() => void sendCommand({ target: "tv", buttonName: "tv_left" }, "TV · Sol")}
+                className="flex h-[50px] items-center justify-center rounded-2xl bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
               >
-                <ChevronLeft className="h-6 w-6" />
+                <ChevronLeft className="h-5 w-5" />
               </button>
               <button
                 type="button"
-                disabled={busy}
-                onClick={() => void sendCommand({ target: "tv", buttonName: "tv_ok" })}
-                className="flex h-[58px] items-center justify-center rounded-full bg-[#1F4A2E] text-xs font-bold tracking-wider text-white shadow-[0_6px_14px_rgba(31,74,46,0.3)] active:scale-95"
+                onClick={() => void sendCommand({ target: "tv", buttonName: "tv_ok" }, "TV · OK")}
+                className="flex h-[50px] items-center justify-center rounded-full bg-[#1F4A2E] text-xs font-bold tracking-wider text-white shadow-[0_6px_14px_rgba(31,74,46,0.3)] active:scale-95"
               >
                 OK
               </button>
               <button
                 type="button"
                 aria-label="Sağ"
-                disabled={busy}
-                onClick={() => void sendCommand({ target: "tv", buttonName: "tv_right" })}
-                className="flex h-[58px] items-center justify-center rounded-2xl bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
+                onClick={() => void sendCommand({ target: "tv", buttonName: "tv_right" }, "TV · Sağ")}
+                className="flex h-[50px] items-center justify-center rounded-2xl bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
               >
-                <ChevronRight className="h-6 w-6" />
+                <ChevronRight className="h-5 w-5" />
               </button>
 
               <div />
               <button
                 type="button"
                 aria-label="Aşağı"
-                disabled={busy}
-                onClick={() => void sendCommand({ target: "tv", buttonName: "tv_down" })}
-                className="flex h-[58px] items-center justify-center rounded-2xl bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
+                onClick={() => void sendCommand({ target: "tv", buttonName: "tv_down" }, "TV · Aşağı")}
+                className="flex h-[50px] items-center justify-center rounded-2xl bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
               >
-                <ChevronDown className="h-6 w-6" />
+                <ChevronDown className="h-5 w-5" />
               </button>
               <div />
             </div>
 
             {/* Navigasyon Satırı: Geri · Ana · Menü */}
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-3 gap-2">
               {isBtnVisible("tv_back") && (
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_back" })}
-                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-[16px] bg-[#F7F4EE] text-xs font-semibold text-[#20201C] shadow-[4px_4px_10px_#DDD8CC,-4px_-4px_10px_#FFFFFF] active:scale-95"
+                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_back" }, "TV · Geri")}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] bg-[#F7F4EE] text-xs font-semibold text-[#20201C] shadow-[4px_4px_8px_#DDD8CC,-4px_-4px_8px_#FFFFFF] active:scale-95"
                 >
                   <ArrowLeft className="h-4 w-4 text-[#1F4A2E]" />
                   <span>Geri</span>
@@ -956,9 +1015,8 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
               {isBtnVisible("tv_home") && (
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_home" })}
-                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-[16px] bg-[#F7F4EE] text-xs font-semibold text-[#20201C] shadow-[4px_4px_10px_#DDD8CC,-4px_-4px_10px_#FFFFFF] active:scale-95"
+                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_home" }, "TV · Ana Menü")}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] bg-[#F7F4EE] text-xs font-semibold text-[#20201C] shadow-[4px_4px_8px_#DDD8CC,-4px_-4px_8px_#FFFFFF] active:scale-95"
                 >
                   <Home className="h-4 w-4 text-[#1F4A2E]" />
                   <span>Ana</span>
@@ -967,9 +1025,8 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
               {isBtnVisible("tv_menu") && (
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_menu" })}
-                  className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-[16px] bg-[#F7F4EE] text-xs font-semibold text-[#20201C] shadow-[4px_4px_10px_#DDD8CC,-4px_-4px_10px_#FFFFFF] active:scale-95"
+                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_menu" }, "TV · Menü")}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] bg-[#F7F4EE] text-xs font-semibold text-[#20201C] shadow-[4px_4px_8px_#DDD8CC,-4px_-4px_8px_#FFFFFF] active:scale-95"
                 >
                   <Menu className="h-4 w-4 text-[#1F4A2E]" />
                   <span>Menü</span>
@@ -978,50 +1035,46 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
             </div>
 
             {/* Ses & Kanal Sütunları */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col items-center gap-2 rounded-[22px] bg-[#ECE8DF] p-2.5 shadow-[inset_3px_3px_7px_#D8D2C5,inset_-3px_-3px_7px_#FFFFFF]">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="flex flex-col items-center gap-1.5 rounded-[18px] bg-[#ECE8DF] p-2 shadow-[inset_3px_3px_7px_#D8D2C5,inset_-3px_-3px_7px_#FFFFFF]">
                 <button
                   type="button"
                   aria-label="Ses Artır"
-                  disabled={busy}
-                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_vol_up" })}
-                  className="flex min-h-[46px] w-full items-center justify-center rounded-[15px] bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
+                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_vol_up" }, "TV · Ses +")}
+                  className="flex min-h-[44px] w-full items-center justify-center rounded-[13px] bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
                 >
                   <Volume2 className="h-5 w-5" />
                 </button>
-                <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#686860]">
+                <span className="text-[9.5px] font-bold uppercase tracking-[0.16em] text-[#686860]">
                   SES
                 </span>
                 <button
                   type="button"
                   aria-label="Ses Azalt"
-                  disabled={busy}
-                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_vol_down" })}
-                  className="flex min-h-[46px] w-full items-center justify-center rounded-[15px] bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
+                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_vol_down" }, "TV · Ses −")}
+                  className="flex min-h-[44px] w-full items-center justify-center rounded-[13px] bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
                 >
                   <Volume1 className="h-5 w-5" />
                 </button>
               </div>
 
-              <div className="flex flex-col items-center gap-2 rounded-[22px] bg-[#ECE8DF] p-2.5 shadow-[inset_3px_3px_7px_#D8D2C5,inset_-3px_-3px_7px_#FFFFFF]">
+              <div className="flex flex-col items-center gap-1.5 rounded-[18px] bg-[#ECE8DF] p-2 shadow-[inset_3px_3px_7px_#D8D2C5,inset_-3px_-3px_7px_#FFFFFF]">
                 <button
                   type="button"
                   aria-label="Sonraki Kanal"
-                  disabled={busy}
-                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_ch_up" })}
-                  className="flex min-h-[46px] w-full items-center justify-center rounded-[15px] bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
+                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_ch_up" }, "TV · Kanal +")}
+                  className="flex min-h-[44px] w-full items-center justify-center rounded-[13px] bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
                 >
                   <ChevronUp className="h-5 w-5" />
                 </button>
-                <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#686860]">
+                <span className="text-[9.5px] font-bold uppercase tracking-[0.16em] text-[#686860]">
                   KANAL
                 </span>
                 <button
                   type="button"
                   aria-label="Önceki Kanal"
-                  disabled={busy}
-                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_ch_down" })}
-                  className="flex min-h-[46px] w-full items-center justify-center rounded-[15px] bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
+                  onClick={() => void sendCommand({ target: "tv", buttonName: "tv_ch_down" }, "TV · Kanal −")}
+                  className="flex min-h-[44px] w-full items-center justify-center rounded-[13px] bg-[#F7F4EE] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95"
                 >
                   <ChevronDown className="h-5 w-5" />
                 </button>
@@ -1030,13 +1083,12 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
 
             {/* Uygulama Kısayolları */}
             {(isBtnVisible("tv_netflix") || isBtnVisible("tv_youtube")) && (
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-2">
                 {isBtnVisible("tv_netflix") && (
                   <button
                     type="button"
-                    disabled={busy}
-                    onClick={() => void sendCommand({ target: "tv", buttonName: "tv_netflix" })}
-                    className="min-h-[46px] rounded-[16px] bg-[#F7F4EE] text-xs font-extrabold tracking-wider text-[#B81D24] shadow-[4px_4px_10px_#DDD8CC,-4px_-4px_10px_#FFFFFF] active:scale-95"
+                    onClick={() => void sendCommand({ target: "tv", buttonName: "tv_netflix" }, "TV · Netflix")}
+                    className="min-h-[44px] rounded-[14px] bg-[#F7F4EE] text-xs font-extrabold tracking-wider text-[#B81D24] shadow-[4px_4px_8px_#DDD8CC,-4px_-4px_8px_#FFFFFF] active:scale-95"
                   >
                     NETFLIX
                   </button>
@@ -1044,9 +1096,8 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                 {isBtnVisible("tv_youtube") && (
                   <button
                     type="button"
-                    disabled={busy}
-                    onClick={() => void sendCommand({ target: "tv", buttonName: "tv_youtube" })}
-                    className="min-h-[46px] rounded-[16px] bg-[#F7F4EE] text-xs font-extrabold tracking-wider text-[#20201C] shadow-[4px_4px_10px_#DDD8CC,-4px_-4px_10px_#FFFFFF] active:scale-95"
+                    onClick={() => void sendCommand({ target: "tv", buttonName: "tv_youtube" }, "TV · YouTube")}
+                    className="min-h-[44px] rounded-[14px] bg-[#F7F4EE] text-xs font-extrabold tracking-wider text-[#20201C] shadow-[4px_4px_8px_#DDD8CC,-4px_-4px_8px_#FFFFFF] active:scale-95"
                   >
                     YouTube
                   </button>
@@ -1061,8 +1112,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   <button
                     key={btn.id}
                     type="button"
-                    disabled={busy}
-                    onClick={() => void sendCommand({ target: "tv", buttonName: btn.id }, `${btn.label} gönderildi`)}
+                    onClick={() => void sendCommand({ target: "tv", buttonName: btn.id }, `TV · ${btn.label}`)}
                     className="min-h-[44px] rounded-[14px] bg-[#F7F4EE] px-3.5 text-xs font-semibold text-[#1F4A2E] shadow-[4px_4px_8px_#DDD8CC,-4px_-4px_8px_#FFFFFF] active:scale-95"
                   >
                     {btn.label}
@@ -1076,15 +1126,28 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
               title={isTr ? "TV Otomatik Kapatma" : "TV Auto-Off Timer"}
               activeMinutes={tvTimerMins}
               selectedPreset={unit.autoOffTimers?.tvMinutes ?? 0}
-              busy={busy}
-              onSelect={(minutes) =>
+              onSelect={(minutes) => {
+                setUnit((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        autoOffTimers: {
+                          ...prev.autoOffTimers,
+                          tvMinutes: minutes || null,
+                          tvOffAt: minutes
+                            ? ({ toMillis: () => Date.now() + minutes * 60000 } as Timestamp)
+                            : null,
+                        },
+                      }
+                    : prev
+                );
                 void sendCommand(
                   { target: "tv_timer", minutes },
                   minutes === 0
                     ? "TV otomatik kapatma iptal edildi."
                     : `TV ${minutes} dk sonra otomatik kapanacak.`
-                )
-              }
+                );
+              }}
             />
           </div>
         )}
@@ -1093,9 +1156,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
         {/* VIEW 3: KLİMA KUMANDASI (Yalnızca İşlevsel Tuşlar + Oto Kapatma)*/}
         {/* ================================================================ */}
         {view === "ac" && (
-          <div className="space-y-4">
+          <div className="space-y-2.5">
             {doorBlocksAc && (
-              <div className="flex items-center gap-2 rounded-[16px] bg-[#FDECEC] border border-[#E5B8B8] px-3.5 py-2.5 text-xs font-medium text-[#9E2A2B]">
+              <div className="flex items-center gap-2 rounded-[14px] bg-[#FDECEC] border border-[#E5B8B8] px-3 py-2 text-xs font-medium text-[#9E2A2B]">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
                 <span>
                   {isTr
@@ -1106,9 +1169,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
             )}
 
             {/* Dijital Derece Kadranı + Güç */}
-            <div className="rounded-[24px] bg-[#F7F4EE] p-5 shadow-[6px_6px_14px_#DDD8CC,-6px_-6px_14px_#FFFFFF]">
+            <div className="rounded-[20px] bg-[#F7F4EE] p-3.5 shadow-[5px_5px_12px_#DDD8CC,-5px_-5px_12px_#FFFFFF]">
               <div className="flex items-center justify-between gap-2">
-                <span className="rounded-full bg-[#EAF3DE] px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-wider text-[#1F4A2E]">
+                <span className="rounded-full bg-[#EAF3DE] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#1F4A2E]">
                   {hvac.power ? `${hvac.mode.toUpperCase()} · AÇIK` : "KAPALI"}
                 </span>
                 <span className="text-[11px] font-semibold text-[#686860]">
@@ -1116,22 +1179,27 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                 </span>
               </div>
 
-              <div className="my-5 flex items-center justify-between gap-3">
+              <div className="my-3 flex items-center justify-between gap-3">
                 <button
                   type="button"
                   aria-label="Sıcaklığı Düşür"
-                  disabled={busy || !hvac.power || hvac.targetTempC <= hvac.minTempC}
-                  onClick={() => sendHvac({ targetTempC: hvac.targetTempC - 1 })}
-                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#ECE8DF] text-[#1F4A2E] shadow-[5px_5px_10px_#D6D1C4,-5px_-5px_10px_#FFFFFF] active:scale-95 disabled:opacity-40"
+                  disabled={!hvac.power || hvac.targetTempC <= hvac.minTempC}
+                  onClick={() =>
+                    sendHvac(
+                      { targetTempC: hvac.targetTempC - 1 },
+                      `Klima · ${Math.max(hvac.minTempC, hvac.targetTempC - 1)}°C`
+                    )
+                  }
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#ECE8DF] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95 disabled:opacity-40"
                 >
-                  <Minus className="h-6 w-6" />
+                  <Minus className="h-5 w-5" />
                 </button>
 
                 <div className="text-center">
-                  <div className="text-[52px] font-black leading-none tracking-tight text-[#1F4A2E]">
+                  <div className="text-[44px] font-black leading-none tracking-tight text-[#1F4A2E]">
                     {hvac.targetTempC}°
                   </div>
-                  <div className="mt-1 text-[11px] font-medium text-[#686860]">
+                  <div className="mt-0.5 text-[10.5px] font-medium text-[#686860]">
                     {isTr ? "Hedef Sıcaklık" : "Target Temp"}
                   </div>
                 </div>
@@ -1139,27 +1207,32 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                 <button
                   type="button"
                   aria-label="Sıcaklığı Artır"
-                  disabled={busy || !hvac.power || hvac.targetTempC >= hvac.maxTempC}
-                  onClick={() => sendHvac({ targetTempC: hvac.targetTempC + 1 })}
-                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#ECE8DF] text-[#1F4A2E] shadow-[5px_5px_10px_#D6D1C4,-5px_-5px_10px_#FFFFFF] active:scale-95 disabled:opacity-40"
+                  disabled={!hvac.power || hvac.targetTempC >= hvac.maxTempC}
+                  onClick={() =>
+                    sendHvac(
+                      { targetTempC: hvac.targetTempC + 1 },
+                      `Klima · ${Math.min(hvac.maxTempC, hvac.targetTempC + 1)}°C`
+                    )
+                  }
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#ECE8DF] text-[#1F4A2E] shadow-[4px_4px_8px_#D6D1C4,-4px_-4px_8px_#FFFFFF] active:scale-95 disabled:opacity-40"
                 >
-                  <Plus className="h-6 w-6" />
+                  <Plus className="h-5 w-5" />
                 </button>
               </div>
 
               <button
                 type="button"
-                disabled={busy || (!hvac.power && doorBlocksAc)}
+                disabled={!hvac.power && doorBlocksAc}
                 onClick={() =>
                   sendHvac(
                     { power: !hvac.power },
                     hvac.power ? "Klima kapatıldı." : "Klima açıldı."
                   )
                 }
-                className={`flex min-h-[50px] w-full items-center justify-center gap-2 rounded-[18px] text-sm font-bold transition active:scale-[0.98] disabled:opacity-45 ${
+                className={`flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[15px] text-sm font-bold transition active:scale-[0.98] disabled:opacity-45 ${
                   hvac.power
-                    ? "bg-[#9E2A2B] text-white shadow-[0_6px_14px_rgba(158,42,43,0.28)]"
-                    : "bg-[#1F4A2E] text-white shadow-[0_6px_14px_rgba(31,74,46,0.28)]"
+                    ? "bg-[#9E2A2B] text-white shadow-[0_5px_12px_rgba(158,42,43,0.28)]"
+                    : "bg-[#1F4A2E] text-white shadow-[0_5px_12px_rgba(31,74,46,0.28)]"
                 }`}
               >
                 <Power className="h-4 w-4" />
@@ -1176,11 +1249,11 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   <button
                     key={id}
                     type="button"
-                    disabled={busy || !allowed || doorBlocksAc}
-                    onClick={() => sendHvac({ power: true, mode: id })}
-                    className={`flex min-h-[54px] flex-col items-center justify-center gap-1 rounded-[16px] text-[10.5px] font-semibold transition active:scale-95 disabled:opacity-35 ${
+                    disabled={!allowed || doorBlocksAc}
+                    onClick={() => sendHvac({ power: true, mode: id }, `Klima · ${label} modu`)}
+                    className={`flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-[14px] text-[10px] font-semibold transition active:scale-95 disabled:opacity-35 ${
                       active
-                        ? "bg-[#1F4A2E] text-white shadow-[0_4px_12px_rgba(31,74,46,0.25)]"
+                        ? "bg-[#1F4A2E] text-white shadow-[0_4px_10px_rgba(31,74,46,0.25)]"
                         : "bg-[#F7F4EE] text-[#20201C] shadow-[4px_4px_8px_#DDD8CC,-4px_-4px_8px_#FFFFFF]"
                     }`}
                   >
@@ -1192,8 +1265,8 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
             </div>
 
             {/* Fan Hızı Seçici */}
-            <div className="rounded-[20px] bg-[#ECE8DF] p-3 shadow-[inset_3px_3px_7px_#D8D2C5,inset_-3px_-3px_7px_#FFFFFF]">
-              <div className="mb-2 flex items-center justify-between px-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#686860]">
+            <div className="rounded-[18px] bg-[#ECE8DF] p-2.5 shadow-[inset_3px_3px_7px_#D8D2C5,inset_-3px_-3px_7px_#FFFFFF]">
+              <div className="mb-1.5 flex items-center justify-between px-1 text-[10px] font-bold uppercase tracking-[0.14em] text-[#686860]">
                 <span>{isTr ? "FAN HIZI" : "FAN SPEED"}</span>
                 <span>Maks: {hvac.maxFanSpeed}</span>
               </div>
@@ -1206,9 +1279,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                     <button
                       key={fc.id}
                       type="button"
-                      disabled={busy || !hvac.power || !allowed}
-                      onClick={() => sendHvac({ fanSpeed: fc.id })}
-                      className={`min-h-[44px] rounded-[13px] text-xs font-semibold transition active:scale-95 disabled:opacity-35 ${
+                      disabled={!hvac.power || !allowed}
+                      onClick={() => sendHvac({ fanSpeed: fc.id }, `Klima · Fan ${fc.label}`)}
+                      className={`min-h-[44px] rounded-[12px] text-xs font-semibold transition active:scale-95 disabled:opacity-35 ${
                         active
                           ? "bg-[#1F4A2E] text-white shadow-sm"
                           : "bg-[#F7F4EE] text-[#20201C]"
@@ -1223,17 +1296,17 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
 
             {/* Salınım & Uyku */}
             {((pwaCfg?.showSwingToggle ?? true) || (pwaCfg?.showSleepToggle ?? true)) && (
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-2">
                 {(pwaCfg?.showSwingToggle ?? true) && (
                   <button
                     type="button"
-                    disabled={busy || !hvac.power}
+                    disabled={!hvac.power}
                     onClick={() => {
                       const next = !swingOn;
                       setSwingOn(next);
                       sendHvac({}, next ? "Salınım açıldı" : "Salınım kapatıldı");
                     }}
-                    className={`flex min-h-[46px] items-center justify-center gap-1.5 rounded-[16px] text-xs font-semibold transition active:scale-95 disabled:opacity-40 ${
+                    className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] text-xs font-semibold transition active:scale-95 disabled:opacity-40 ${
                       swingOn
                         ? "bg-[#1F4A2E] text-white"
                         : "bg-[#F7F4EE] text-[#20201C] shadow-[4px_4px_8px_#DDD8CC,-4px_-4px_8px_#FFFFFF]"
@@ -1246,7 +1319,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                 {(pwaCfg?.showSleepToggle ?? true) && (
                   <button
                     type="button"
-                    disabled={busy || !hvac.power}
+                    disabled={!hvac.power}
                     onClick={() => {
                       const next = !sleepOn;
                       setSleepOn(next);
@@ -1255,7 +1328,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                         next ? "Sessiz uyku modu" : "Normal mod"
                       );
                     }}
-                    className={`flex min-h-[46px] items-center justify-center gap-1.5 rounded-[16px] text-xs font-semibold transition active:scale-95 disabled:opacity-40 ${
+                    className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] text-xs font-semibold transition active:scale-95 disabled:opacity-40 ${
                       sleepOn
                         ? "bg-[#1F4A2E] text-white"
                         : "bg-[#F7F4EE] text-[#20201C] shadow-[4px_4px_8px_#DDD8CC,-4px_-4px_8px_#FFFFFF]"
@@ -1273,15 +1346,28 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
               title={isTr ? "Klima Otomatik Kapatma" : "AC Auto-Off Timer"}
               activeMinutes={acTimerMins}
               selectedPreset={unit.autoOffTimers?.acMinutes ?? 0}
-              busy={busy}
-              onSelect={(minutes) =>
+              onSelect={(minutes) => {
+                setUnit((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        autoOffTimers: {
+                          ...prev.autoOffTimers,
+                          acMinutes: minutes || null,
+                          acOffAt: minutes
+                            ? ({ toMillis: () => Date.now() + minutes * 60000 } as Timestamp)
+                            : null,
+                        },
+                      }
+                    : prev
+                );
                 void sendCommand(
                   { target: "ac_timer", minutes },
                   minutes === 0
                     ? "Klima otomatik kapatma iptal edildi."
                     : `Klima ${minutes} dk sonra otomatik kapanacak.`
-                )
-              }
+                );
+              }}
             />
           </div>
         )}
@@ -1294,28 +1380,26 @@ function AutoOffTimerBar({
   title,
   activeMinutes,
   selectedPreset,
-  busy,
   onSelect,
 }: {
   title: string;
   activeMinutes: number | null;
   selectedPreset: number;
-  busy: boolean;
   onSelect: (minutes: TimerMinutes) => void;
 }) {
   return (
-    <div className="rounded-[20px] bg-[#F7F4EE] p-3.5 shadow-[5px_5px_12px_#DDD8CC,-5px_-5px_12px_#FFFFFF]">
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#1F4A2E]">
+    <div className="rounded-[18px] bg-[#F7F4EE] p-3 shadow-[4px_4px_10px_#DDD8CC,-4px_-4px_10px_#FFFFFF]">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#1F4A2E]">
           <Clock className="h-3.5 w-3.5" />
           <span>{title}</span>
         </div>
         {activeMinutes ? (
-          <span className="rounded-full bg-[#EAF3DE] border border-[#C0DD97] px-2 py-0.5 text-[10.5px] font-bold text-[#1F4A2E]">
+          <span className="rounded-full bg-[#EAF3DE] border border-[#C0DD97] px-2 py-0.5 text-[10px] font-bold text-[#1F4A2E]">
             {activeMinutes} dk kaldı
           </span>
         ) : (
-          <span className="text-[10.5px] font-medium text-[#686860]">Kapalı</span>
+          <span className="text-[10px] font-medium text-[#686860]">Kapalı</span>
         )}
       </div>
       <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
@@ -1326,9 +1410,8 @@ function AutoOffTimerBar({
             <button
               key={m}
               type="button"
-              disabled={busy}
               onClick={() => onSelect(m)}
-              className={`min-h-[44px] rounded-[13px] text-xs font-semibold transition active:scale-95 disabled:opacity-45 ${
+              className={`min-h-[42px] rounded-[12px] text-xs font-semibold transition active:scale-95 ${
                 isSelected
                   ? "bg-[#1F4A2E] text-white shadow-sm"
                   : "bg-[#ECE8DF] text-[#20201C] hover:bg-[#E2DDD0]"

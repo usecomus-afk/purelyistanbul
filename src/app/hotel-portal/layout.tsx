@@ -101,11 +101,11 @@ export default function HotelPortalLayout({
         </div>
 
         {/* Luxury Header Matching Hotel Page 1:1 */}
-        <header className="pt-[max(1.25rem,calc(env(safe-area-inset-top,0px)+0.5rem))] pb-2 px-3.5 sm:px-4 w-full max-w-full box-border relative z-40">
-          <div className="max-w-4xl mx-auto w-full max-w-full box-border flex flex-col items-center justify-center gap-3">
+        <header className="pt-[max(0.35rem,env(safe-area-inset-top,0px))] pb-1 px-3.5 sm:px-4 w-full max-w-full box-border relative z-40">
+          <div className="max-w-4xl mx-auto w-full max-w-full box-border flex flex-col items-center justify-center gap-1.5">
             {/* Centered Two-Line European Luxury Serif Title */}
-            <Link href="/hotel-portal" className="group text-center select-none mt-0.5 max-w-full">
-              <h1 className="font-luxury-serif text-[18px] sm:text-[21px] tracking-[0.14em] font-normal text-[#141414] uppercase text-center leading-[1.28] max-w-full">
+            <Link href="/hotel-portal" className="group text-center select-none max-w-full">
+              <h1 className="font-luxury-serif text-[17px] sm:text-[20px] tracking-[0.14em] font-normal text-[#141414] uppercase text-center leading-[1.18] max-w-full">
                 {hotelNameUpper.endsWith(' ISTANBUL') ? (
                   <>
                     {currentHotel.name.slice(0, -9)}
@@ -230,8 +230,8 @@ export default function HotelPortalLayout({
         <main
           className={`relative z-10 flex-1 w-full max-w-4xl mx-auto ${
             isSubPage
-              ? 'p-3.5 sm:p-6 space-y-5 overflow-y-auto pb-[max(2rem,calc(env(safe-area-inset-bottom,0px)+1rem))]'
-              : 'px-3.5 sm:px-4 pt-1 pb-[max(1.25rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))] overflow-y-auto [-webkit-overflow-scrolling:touch] flex flex-col min-h-0'
+              ? 'p-3.5 sm:p-6 space-y-5 overflow-y-auto overscroll-none pb-[max(1.5rem,calc(env(safe-area-inset-bottom,0px)+0.75rem))]'
+              : 'px-3 sm:px-4 pt-0.5 pb-[max(0.75rem,calc(env(safe-area-inset-bottom,0px)+0.35rem))] overflow-y-auto overscroll-none [-webkit-overflow-scrolling:touch] flex flex-col min-h-0'
           }`}
         >
           {children}

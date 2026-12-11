@@ -85,12 +85,12 @@ export function GuestShell({ children }: { children: React.ReactNode }) {
         id={appMode ? 'guest-scroll-container' : undefined}
         className={
           appMode
-            ? 'flex-1 min-h-0 w-full max-w-full h-full overflow-y-auto overflow-x-hidden overscroll-y-contain [-webkit-overflow-scrolling:touch] touch-pan-y box-border'
+            ? 'flex-1 min-h-0 w-full max-w-full h-full overflow-y-auto overflow-x-hidden overscroll-none [-webkit-overflow-scrolling:touch] touch-pan-y box-border'
             : 'w-full max-w-full box-border'
         }
         style={
           appMode
-            ? { paddingBottom: 'calc(88px + env(safe-area-inset-bottom, 24px))' }
+            ? { paddingBottom: 'calc(70px + env(safe-area-inset-bottom, 4px))' }
             : undefined
         }
       >

@@ -106,25 +106,25 @@ export default function HotelPortalDashboard() {
   ];
 
   return (
-    <div className="flex-1 flex flex-col gap-3 sm:gap-3.5 pb-2">
+    <div className="flex-1 flex flex-col gap-2 sm:gap-3 pb-1 min-h-0">
       {/* Featured Full-Width PurelyRemoteHub IoT Control Tile */}
       <Link
         href="/hotel-portal/remote-hub"
-        className="luxury-service-card px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-3 group relative cursor-pointer select-none shrink-0"
+        className="luxury-service-card px-3.5 py-2 sm:px-5 sm:py-3 flex items-center justify-between gap-2.5 group relative cursor-pointer select-none shrink-0"
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <div className="shrink-0 flex items-center justify-center group-hover:scale-[1.06] transition-transform duration-300">
-            <LuxuryPortalIcon id="remote-hub" className="w-12 h-12 sm:w-14 sm:h-14" />
+            <LuxuryPortalIcon id="remote-hub" className="w-10 h-10 sm:w-12 sm:h-12" />
           </div>
           <div className="min-w-0 text-left">
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-widest text-[#3B6D11]">
+            <span className="inline-flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-widest text-[#3B6D11]">
               <span className="w-1.5 h-1.5 rounded-full bg-[#3B6D11]" />
               IoT · TV &amp; Klima · Sensör
             </span>
-            <span className="font-luxury-sans text-[15px] sm:text-[16px] font-bold tracking-[-0.01em] text-[#141414] leading-tight block truncate">
+            <span className="font-luxury-sans text-[14px] sm:text-[15px] font-bold tracking-[-0.01em] text-[#141414] leading-tight block truncate">
               PurelyRemoteHub
             </span>
-            <span className="font-luxury-sans text-[11.5px] text-[#5C4938] block truncate">
+            <span className="font-luxury-sans text-[11px] text-[#5C4938] block truncate">
               Canlı sıcaklık/nem, klima &amp; TV kumanda, senaryo ve kısıtlar
             </span>
           </div>
@@ -134,26 +134,26 @@ export default function HotelPortalDashboard() {
         </span>
       </Link>
 
-      <div className="grid grid-cols-2 auto-rows-[minmax(122px,1fr)] gap-3 sm:gap-3.5 flex-1">
+      <div className="grid grid-cols-2 auto-rows-[minmax(96px,1fr)] gap-2 sm:gap-3 flex-1 min-h-0">
         {modules.map((mod) => (
           <Link
             key={mod.id}
             href={mod.href}
-            className="luxury-service-card p-2.5 sm:p-3.5 flex flex-col items-center text-center justify-center gap-1.5 sm:gap-2 h-full min-h-0 group relative cursor-pointer select-none"
+            className="luxury-service-card p-2 sm:p-3 flex flex-col items-center text-center justify-center gap-1 sm:gap-1.5 h-full min-h-0 group relative cursor-pointer select-none"
           >
             {mod.hasPulse && mod.badge && (
-              <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#9E2A2B] text-[#FAF8F4] font-luxury-sans text-[9.5px] font-semibold shadow-xs">
+              <span className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#9E2A2B] text-[#FAF8F4] font-luxury-sans text-[9.5px] font-semibold shadow-xs">
                 <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
                 <span>{mod.badge}</span>
               </span>
             )}
 
             <div className="shrink-0 flex items-center justify-center group-hover:scale-[1.06] transition-transform duration-300 relative">
-              <LuxuryPortalIcon id={mod.id} className="w-[68px] h-[68px] sm:w-20 sm:h-20" />
+              <LuxuryPortalIcon id={mod.id} className="w-[54px] h-[54px] sm:w-[68px] sm:h-[68px]" />
             </div>
 
             <div className="w-full px-1">
-              <span className="font-luxury-sans text-[13.5px] sm:text-[15px] font-bold tracking-[-0.01em] text-[#141414] leading-[1.18] block line-clamp-2">
+              <span className="font-luxury-sans text-[12.5px] sm:text-[14px] font-bold tracking-[-0.01em] text-[#141414] leading-[1.15] block line-clamp-2">
                 {mod.title}
               </span>
             </div>

@@ -135,7 +135,7 @@ export function HotelHeader({
   return (
     <>
     <header
-      className="fixed top-0 left-0 right-0 pt-[max(1rem,calc(env(safe-area-inset-top,0px)+0.35rem))] pb-1.5 px-3.5 sm:px-4 w-full max-w-[100vw] box-border z-40 bg-transparent border-b-transparent translate-y-0 opacity-100 pointer-events-auto"
+      className="fixed top-0 left-0 right-0 pt-[max(0.25rem,env(safe-area-inset-top,0px))] pb-1 px-3.5 sm:px-4 w-full max-w-[100vw] box-border z-40 bg-transparent border-b-transparent translate-y-0 opacity-100 pointer-events-auto"
       style={{
         position: 'fixed',
         top: 0,
@@ -146,19 +146,19 @@ export function HotelHeader({
         zIndex: 40,
       }}
     >
-      <div className="max-w-4xl mx-auto w-full max-w-full box-border flex flex-col items-center justify-center gap-2">
+      <div className="max-w-4xl mx-auto w-full max-w-full box-border flex flex-col items-center justify-center gap-1">
         
         {/* Centered Logo/Name — Hotel Name ONLY on Hotel page; PURELY ISTANBUL on all other pages */}
         <h1
           translate="no"
-          className="notranslate font-luxury-serif text-[18px] sm:text-[21px] tracking-[0.14em] font-normal text-[#141414] uppercase text-center leading-[1.28] select-none mt-0.5 max-w-full"
+          className="notranslate font-luxury-serif text-[16.5px] sm:text-[20px] tracking-[0.14em] font-normal text-[#141414] uppercase text-center leading-[1.18] select-none max-w-full"
         >
           {headerTitleContent}
         </h1>
 
         {/* Clean Translucent Glass Top Bar Pill */}
         <div
-          className="flex items-center gap-1.5 sm:gap-2 px-2.5 py-1.5 max-w-full box-border rounded-full backdrop-blur-xl border border-[rgba(224,184,102,0.52)] shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.75),inset_0_-1px_2px_rgba(218,174,86,0.22),0_8px_24px_rgba(24,18,10,0.10)] relative z-50"
+          className="flex items-center gap-1.5 sm:gap-2 px-2.5 py-1 max-w-full box-border rounded-full backdrop-blur-xl border border-[rgba(224,184,102,0.52)] shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.75),inset_0_-1px_2px_rgba(218,174,86,0.22),0_6px_18px_rgba(24,18,10,0.09)] relative z-50"
           style={{
             background:
               'linear-gradient(145deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.16) 52%, rgba(248, 234, 202, 0.22) 100%)',
@@ -235,13 +235,13 @@ export function HotelHeader({
     {/* In-flow spacer matching the fixed header height so content starts right below it */}
     <div
       aria-hidden="true"
-      className="invisible pointer-events-none select-none pt-[max(1rem,calc(env(safe-area-inset-top,0px)+0.35rem))] pb-1.5 px-3.5 sm:px-4 w-full max-w-full box-border"
+      className="invisible pointer-events-none select-none pt-[max(0.25rem,env(safe-area-inset-top,0px))] pb-1 px-3.5 sm:px-4 w-full max-w-full box-border"
     >
-      <div className="max-w-4xl mx-auto w-full max-w-full box-border flex flex-col items-center justify-center gap-2">
-        <div className="font-luxury-serif text-[18px] sm:text-[21px] tracking-[0.14em] font-normal uppercase text-center leading-[1.28] mt-0.5 max-w-full">
+      <div className="max-w-4xl mx-auto w-full max-w-full box-border flex flex-col items-center justify-center gap-1">
+        <div className="font-luxury-serif text-[16.5px] sm:text-[20px] tracking-[0.14em] font-normal uppercase text-center leading-[1.18] max-w-full">
           {headerTitleContent}
         </div>
-        <div className="h-[40px] w-full" />
+        <div className="h-[34px] w-full" />
       </div>
     </div>
       {/* FULL HOTEL & WI-FI DETAILS MODAL (Tıklanınca Açılan Pencere) */}
