@@ -69,6 +69,7 @@ interface CustomIrDevice {
   id: string;
   type: CustomDeviceType;
   name: string;
+  singleButton?: boolean;
   onButtonId: string;
   offButtonId: string;
   hasOnSignal: boolean;
@@ -178,6 +179,7 @@ interface LearnedButton {
   id: string;
   label: string;
   category: "tv" | "ac" | "other";
+  signature?: string;
 }
 
 interface WeatherChip {
@@ -203,25 +205,6 @@ const WEATHER_CODES: Record<number, [string, string]> = {
 };
 
 const FAN_ORDER: HvacFanSpeed[] = ["auto", "min", "low", "medium", "high", "max"];
-const STANDARD_TV_IDS = new Set([
-  "tv_power",
-  "tv_up",
-  "tv_down",
-  "tv_left",
-  "tv_right",
-  "tv_ok",
-  "tv_back",
-  "tv_home",
-  "tv_menu",
-  "tv_vol_up",
-  "tv_vol_down",
-  "tv_ch_up",
-  "tv_ch_down",
-  "tv_mute",
-  "tv_source",
-  "tv_netflix",
-  "tv_youtube",
-]);
 
 function normalizeRoomKey(raw: string): string {
   return raw
@@ -481,10 +464,17 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
       setLearnedButtons(
         snap.docs.map((d) => {
           const raw = d.data();
+          const sig =
+            typeof raw.data === "string" && raw.data.trim()
+              ? `${String(raw.protocol || "").toUpperCase()}:${raw.data.trim().toUpperCase()}`
+              : typeof raw.rawString === "string" && raw.rawString.trim()
+                ? `RAW:${raw.rawString.trim()}`
+                : "";
           return {
             id: d.id,
             label: typeof raw.label === "string" && raw.label ? raw.label : d.id,
             category: raw.category === "tv" || raw.category === "ac" ? raw.category : "other",
+            signature: sig,
           };
         })
       );
@@ -549,8 +539,8 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
     };
   }, [showWeather, weatherCity, weatherLat, weatherLon, phase.kind]);
 
-  const learnedIdSet = useMemo(
-    () => new Set(learnedButtons.map((b) => b.id)),
+  const learnedMap = useMemo(
+    () => new Map(learnedButtons.map((b) => [b.id, b])),
     [learnedButtons]
   );
 
@@ -560,10 +550,10 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
         (d) =>
           d.hasOnSignal ||
           d.hasOffSignal ||
-          learnedIdSet.has(d.onButtonId) ||
-          learnedIdSet.has(d.offButtonId)
+          learnedMap.has(d.onButtonId) ||
+          learnedMap.has(d.offButtonId)
       ),
-    [unit?.customDevices, learnedIdSet]
+    [unit?.customDevices, learnedMap]
   );
   const enableDevicesTab = readyCustomDevices.length > 0;
 
@@ -627,7 +617,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
   const tvTimerMins = remainingMinutes(unit?.autoOffTimers?.tvOffAt, nowMs);
 
   const shellHeightClass =
-    "h-[calc(100dvh-196px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-h-[410px] max-h-[650px]";
+    "h-[calc(100dvh-148px-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-h-[400px] sm:max-h-[780px] pt-2 pb-2.5";
 
   if (phase.kind === "loading" || (phase.kind === "active" && !unit)) {
     return (
@@ -691,9 +681,6 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
       ? new Set(pwaCfg.visibleTvButtons)
       : null;
   const isBtnVisible = (id: string) => !visibleSet || visibleSet.has(id);
-  const extraTvButtons = learnedButtons.filter(
-    (b) => b.category === "tv" && !STANDARD_TV_IDS.has(b.id)
-  );
 
   const sendHvac = (next: Partial<typeof hvac>, label?: string) => {
     const power = next.power ?? hvac.power;
@@ -736,9 +723,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
   };
 
   return (
-    <section className={`w-full max-w-full overflow-hidden flex flex-col pb-1 ${shellHeightClass}`}>
+    <section className={`w-full max-w-full overflow-hidden flex flex-col ${shellHeightClass}`}>
       <div
-        className="relative mx-auto flex h-full w-full max-w-[430px] flex-1 flex-col justify-between overflow-y-auto rounded-[26px] border border-[rgba(224,184,102,0.52)] px-3.5 py-2.5 text-[#1F1E1A] shadow-[0_14px_34px_rgba(32,26,18,0.14),inset_0_1px_2px_rgba(255,255,255,0.88)] backdrop-blur-xl"
+        className="relative mx-auto flex h-full w-full max-w-[430px] flex-1 flex-col justify-between overflow-y-auto rounded-[28px] border border-[rgba(224,184,102,0.52)] px-4 py-3 text-[#1F1E1A] shadow-[0_14px_34px_rgba(32,26,18,0.14),inset_0_1px_2px_rgba(255,255,255,0.88)] backdrop-blur-xl"
         style={{
           background:
             "linear-gradient(165deg, rgba(251, 248, 241, 0.94) 0%, rgba(244, 238, 226, 0.92) 55%, rgba(238, 230, 214, 0.94) 100%)",
@@ -861,18 +848,18 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
 
             {/* Hero Centerpiece: Sculptural Circular Touch Wheel */}
             <div className="flex flex-1 items-center justify-center py-1 min-h-0">
-              <div className="relative h-[clamp(148px,24dvh,196px)] w-[clamp(148px,24dvh,196px)] rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] shadow-[0_14px_28px_rgba(64,48,24,0.14),inset_0_2px_4px_rgba(255,255,255,0.95)]">
+              <div className="relative h-[clamp(164px,26dvh,224px)] w-[clamp(164px,26dvh,224px)] rounded-full border border-white/90 bg-gradient-to-b from-[#FAF7F0] to-[#EAE2D3] shadow-[0_14px_28px_rgba(64,48,24,0.14),inset_0_2px_4px_rgba(255,255,255,0.95)]">
                 {/* Subtle Inner Track Ring */}
-                <div className="pointer-events-none absolute inset-[12px] rounded-full border border-[#D7CCB8]/55" />
+                <div className="pointer-events-none absolute inset-[13px] rounded-full border border-[#D7CCB8]/55" />
 
                 {/* UP */}
                 <button
                   type="button"
                   aria-label="Yukarı"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_up" }, "TV · Yukarı")}
-                  className="absolute left-1/2 top-1 flex h-[44px] w-[64px] -translate-x-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
+                  className="absolute left-1/2 top-1.5 flex h-[48px] w-[72px] -translate-x-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
                 >
-                  <ChevronUp className="h-5 w-5 stroke-[2.2]" />
+                  <ChevronUp className="h-6 w-6 stroke-[2.2]" />
                 </button>
 
                 {/* DOWN */}
@@ -880,9 +867,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   type="button"
                   aria-label="Aşağı"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_down" }, "TV · Aşağı")}
-                  className="absolute bottom-1 left-1/2 flex h-[44px] w-[64px] -translate-x-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
+                  className="absolute bottom-1.5 left-1/2 flex h-[48px] w-[72px] -translate-x-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
                 >
-                  <ChevronDown className="h-5 w-5 stroke-[2.2]" />
+                  <ChevronDown className="h-6 w-6 stroke-[2.2]" />
                 </button>
 
                 {/* LEFT */}
@@ -890,9 +877,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   type="button"
                   aria-label="Sol"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_left" }, "TV · Sol")}
-                  className="absolute left-1 top-1/2 flex h-[64px] w-[44px] -translate-y-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
+                  className="absolute left-1.5 top-1/2 flex h-[72px] w-[48px] -translate-y-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
                 >
-                  <ChevronLeft className="h-5 w-5 stroke-[2.2]" />
+                  <ChevronLeft className="h-6 w-6 stroke-[2.2]" />
                 </button>
 
                 {/* RIGHT */}
@@ -900,9 +887,9 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   type="button"
                   aria-label="Sağ"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_right" }, "TV · Sağ")}
-                  className="absolute right-1 top-1/2 flex h-[64px] w-[44px] -translate-y-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
+                  className="absolute right-1.5 top-1/2 flex h-[72px] w-[48px] -translate-y-1/2 items-center justify-center rounded-full text-[#2A2620] transition hover:text-[#1F4A2E] active:scale-90 cursor-pointer"
                 >
-                  <ChevronRight className="h-5 w-5 stroke-[2.2]" />
+                  <ChevronRight className="h-6 w-6 stroke-[2.2]" />
                 </button>
 
                 {/* Center Raised Sculpted OK Disc */}
@@ -910,15 +897,15 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   type="button"
                   translate="no"
                   onClick={() => void sendCommand({ target: "tv", buttonName: "tv_ok" }, "TV · OK")}
-                  className="notranslate absolute left-1/2 top-1/2 flex h-[clamp(56px,9.5dvh,72px)] w-[clamp(56px,9.5dvh,72px)] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-gradient-to-b from-[#295E3B] to-[#1A3F27] text-xs font-bold tracking-[0.14em] text-[#FAF8F3] ring-4 ring-[#F6F1E7] shadow-[0_8px_18px_rgba(26,63,39,0.34),inset_0_1px_1px_rgba(255,255,255,0.28)] active:scale-95 cursor-pointer"
+                  className="notranslate absolute left-1/2 top-1/2 flex h-[clamp(62px,10dvh,78px)] w-[clamp(62px,10dvh,78px)] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-gradient-to-b from-[#295E3B] to-[#1A3F27] text-sm font-bold tracking-[0.14em] text-[#FAF8F3] ring-4 ring-[#F6F1E7] shadow-[0_8px_18px_rgba(26,63,39,0.34),inset_0_1px_1px_rgba(255,255,255,0.28)] active:scale-95 cursor-pointer"
                 >
                   OK
                 </button>
               </div>
             </div>
 
-            {/* Bottom Control Cluster */}
-            <div className="space-y-2 shrink-0">
+            {/* Bottom Control Cluster — Proportional spacing without HDMI1 */}
+            <div className="space-y-2.5 shrink-0">
               {/* Row 2: Back · Home · Menu */}
               <div className="grid grid-cols-3 gap-2">
                 {isBtnVisible("tv_back") && (
@@ -999,22 +986,6 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   </button>
                 </div>
               </div>
-
-              {/* Extra Learned Custom TV Buttons (if any) */}
-              {extraTvButtons.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {extraTvButtons.map((btn) => (
-                    <button
-                      key={btn.id}
-                      type="button"
-                      onClick={() => void sendCommand({ target: "tv", buttonName: btn.id }, `TV · ${btn.label}`)}
-                      className="h-[38px] rounded-full border border-white/80 bg-[#FAF7F0] px-3.5 text-[11px] font-semibold text-[#1F4A2E] shadow-xs active:scale-95 cursor-pointer"
-                    >
-                      {btn.label}
-                    </button>
-                  ))}
-                </div>
-              )}
 
               {/* Row 4: Single Collapsible Auto-Off Timer Button */}
               <CollapsibleAutoOffButton
@@ -1339,13 +1310,33 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
         )}
 
         {/* ================================================================ */}
-        {/* VIEW 3: ÖZEL IR CİHAZLAR (Vantilatör, Şömine, Panjur, Gölgelik…) */}
+        {/* VIEW 3: ÖZEL IR CİHAZLAR (Tek Tuş Yukarı/Aşağı Anahtar + Çift Tuş) */}
         {/* ================================================================ */}
         {view === "devices" && (
-          <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto pt-3 min-h-0">
+          <div
+            className={`flex flex-1 flex-col pt-3 min-h-0 ${
+              readyCustomDevices.length === 1
+                ? "justify-between"
+                : readyCustomDevices.length === 2
+                  ? "grid grid-rows-2 gap-3"
+                  : "gap-2.5 overflow-y-auto"
+            }`}
+          >
             {readyCustomDevices.map((dev) => {
-              const hasOn = Boolean(dev.hasOnSignal || learnedIdSet.has(dev.onButtonId));
-              const hasOff = Boolean(dev.hasOffSignal || learnedIdSet.has(dev.offButtonId));
+              const onLearned = learnedMap.get(dev.onButtonId);
+              const offLearned = learnedMap.get(dev.offButtonId);
+              const hasOn = Boolean(dev.hasOnSignal || onLearned);
+              const hasOff = Boolean(dev.hasOffSignal || offLearned);
+              const sameSignal =
+                Boolean(onLearned?.signature && offLearned?.signature) &&
+                onLearned?.signature === offLearned?.signature;
+              const isSingleToggle =
+                Boolean(dev.singleButton) || hasOn !== hasOff || sameSignal;
+              const isOn = dev.lastPowerState === true;
+              const toggleButtonId = hasOn ? dev.onButtonId : dev.offButtonId;
+              const isSolo = readyCustomDevices.length === 1;
+              const isPair = readyCustomDevices.length === 2;
+
               const typeLabel = CUSTOM_TYPE_LABELS[dev.type]
                 ? isTr
                   ? CUSTOM_TYPE_LABELS[dev.type].tr
@@ -1354,93 +1345,223 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   ? "Cihaz"
                   : "Device";
 
+              const handleSingleToggle = () => {
+                const nextState = !isOn;
+                setUnit((prev) =>
+                  prev?.customDevices
+                    ? {
+                        ...prev,
+                        customDevices: prev.customDevices.map((c) =>
+                          c.id === dev.id ? { ...c, lastPowerState: nextState } : c
+                        ),
+                      }
+                    : prev
+                );
+                void sendCommand(
+                  { target: "tv", buttonName: toggleButtonId },
+                  `${dev.name} · ${nextState ? (isTr ? "Açık" : "On") : isTr ? "Kapalı" : "Off"}`
+                );
+              };
+
               return (
                 <div
                   key={dev.id}
-                  className="rounded-[22px] border border-white/80 bg-[#FAF7F0]/95 p-3.5 shadow-[0_6px_16px_rgba(68,54,32,0.08)] space-y-3"
+                  className={`rounded-[24px] border border-white/85 bg-[#FAF7F0]/95 shadow-[0_8px_22px_rgba(68,54,32,0.09),inset_0_1px_2px_#FFFFFF] flex flex-col justify-between ${
+                    isSolo ? "flex-1 p-5" : isPair ? "h-full p-4" : "p-3.5 gap-3"
+                  }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#EAF3DE] text-[#1F4A2E]">
-                        <GuestCustomDeviceIcon type={dev.type} className="h-5 w-5" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-[14px] font-semibold text-[#1F1E1A]">
-                          {dev.name}
-                        </div>
-                        <div className="text-[11px] text-[#7A6F5E]">{typeLabel}</div>
-                      </div>
-                    </div>
-                    {typeof dev.lastPowerState === "boolean" && (
+                  {/* Top Header */}
+                  <div className="flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex min-w-0 items-center gap-3">
                       <span
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold ${
-                          dev.lastPowerState
-                            ? "bg-[#EAF3DE] text-[#1F4A2E]"
-                            : "bg-[#EFE9DC] text-[#6B6153]"
+                        className={`flex shrink-0 items-center justify-center rounded-2xl transition-colors duration-300 ${
+                          isSolo ? "h-12 w-12" : "h-10 w-10"
+                        } ${
+                          isOn
+                            ? "bg-[#FDF3D7] text-[#B8860B] shadow-[0_0_18px_rgba(218,165,32,0.32)]"
+                            : "bg-[#EAE4D7] text-[#5C5346]"
                         }`}
                       >
-                        {dev.lastPowerState
-                          ? isTr
-                            ? "Açık"
-                            : "On"
-                          : isTr
-                            ? "Kapalı"
-                            : "Off"}
+                        <GuestCustomDeviceIcon
+                          type={dev.type}
+                          className={isSolo ? "h-6 w-6" : "h-5 w-5"}
+                        />
                       </span>
-                    )}
+                      <div className="min-w-0">
+                        <div
+                          className={`truncate font-semibold text-[#1F1E1A] ${
+                            isSolo ? "text-[17px]" : "text-[14.5px]"
+                          }`}
+                        >
+                          {dev.name}
+                        </div>
+                        <div className="text-[11px] text-[#7A6F5E]">
+                          {typeLabel}
+                          {isSingleToggle
+                            ? ` · ${isTr ? "Tek Tuş Anahtar" : "Toggle Switch"}`
+                            : ""}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold tracking-wide transition-colors ${
+                        isOn
+                          ? "bg-[#EAF3DE] text-[#1F4A2E]"
+                          : "bg-[#EFE9DC] text-[#6B6153]"
+                      }`}
+                    >
+                      {isOn
+                        ? isTr
+                          ? "AÇIK"
+                          : "ON"
+                        : isTr
+                          ? "KAPALI"
+                          : "OFF"}
+                    </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      disabled={!hasOn}
-                      onClick={() => {
-                        setUnit((prev) =>
-                          prev?.customDevices
-                            ? {
-                                ...prev,
-                                customDevices: prev.customDevices.map((c) =>
-                                  c.id === dev.id ? { ...c, lastPowerState: true } : c
-                                ),
-                              }
-                            : prev
-                        );
-                        void sendCommand(
-                          { target: "tv", buttonName: dev.onButtonId },
-                          `${dev.name} · ${isTr ? "Aç" : "On"}`
-                        );
-                      }}
-                      className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-full bg-gradient-to-b from-[#295E3B] to-[#1A3F27] text-xs font-semibold tracking-wide text-[#FAF8F3] shadow-[0_6px_14px_rgba(26,63,39,0.25)] active:scale-95 disabled:opacity-40 cursor-pointer"
+                  {/* Control Body: Vertical Up/Down Rocker Switch for Single-Button Devices */}
+                  {isSingleToggle ? (
+                    <div
+                      className={`flex flex-1 flex-col items-center justify-center ${
+                        isSolo ? "gap-5 py-4" : "gap-2 py-2"
+                      }`}
                     >
-                      <Power className="h-4 w-4" />
-                      <span>{isTr ? "Aç" : "Turn On"}</span>
-                    </button>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isOn}
+                        aria-label={`${dev.name} ${isOn ? "Kapat" : "Aç"}`}
+                        onClick={handleSingleToggle}
+                        className={`group relative flex flex-col items-center justify-between rounded-[34px] border-2 p-2 transition-all duration-300 cursor-pointer active:scale-[0.98] ${
+                          isSolo ? "h-[208px] w-[108px]" : "h-[126px] w-[76px]"
+                        } ${
+                          isOn
+                            ? "border-[#C0DD97] bg-gradient-to-b from-[#EAF3DE] via-[#E2EED2] to-[#D6E5C1] shadow-[inset_0_4px_12px_rgba(31,74,46,0.16),0_12px_28px_rgba(31,74,46,0.16)]"
+                            : "border-[#D8CEBC] bg-gradient-to-b from-[#EAE2D3] via-[#E5DCCB] to-[#DDD2BE] shadow-[inset_0_4px_12px_rgba(68,54,32,0.16),0_10px_24px_rgba(68,54,32,0.1)]"
+                        }`}
+                      >
+                        {/* Top ON track cue */}
+                        <span
+                          className={`z-10 pt-2 text-[10px] font-extrabold uppercase tracking-[0.14em] transition-opacity ${
+                            isOn ? "text-[#FAF8F3] opacity-95" : "text-[#6B6153] opacity-65"
+                          }`}
+                        >
+                          {isTr ? "AÇIK" : "ON"}
+                        </span>
 
-                    <button
-                      type="button"
-                      disabled={!hasOff}
-                      onClick={() => {
-                        setUnit((prev) =>
-                          prev?.customDevices
-                            ? {
-                                ...prev,
-                                customDevices: prev.customDevices.map((c) =>
-                                  c.id === dev.id ? { ...c, lastPowerState: false } : c
-                                ),
-                              }
-                            : prev
-                        );
-                        void sendCommand(
-                          { target: "tv", buttonName: dev.offButtonId },
-                          `${dev.name} · ${isTr ? "Kapa" : "Off"}`
-                        );
-                      }}
-                      className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-[#D4CBB8] bg-[#EFE9DC] text-xs font-semibold tracking-wide text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.08)] active:scale-95 disabled:opacity-40 cursor-pointer"
+                        {/* Bottom OFF track cue */}
+                        <span
+                          className={`z-10 pb-2 text-[10px] font-extrabold uppercase tracking-[0.14em] transition-opacity ${
+                            !isOn ? "text-[#2A2620] opacity-90" : "text-[#3B6D11] opacity-55"
+                          }`}
+                        >
+                          {isTr ? "KAPALI" : "OFF"}
+                        </span>
+
+                        {/* Sliding Vertical Switch Handle (UP = ON, DOWN = OFF) */}
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute left-2 right-2 flex flex-col items-center justify-center rounded-[26px] transition-all duration-300 ease-out ${
+                            isSolo ? "h-[94px]" : "h-[54px]"
+                          } ${
+                            isOn
+                              ? "top-2 bg-gradient-to-b from-[#2A623D] to-[#1A3F27] shadow-[0_8px_18px_rgba(26,63,39,0.36),inset_0_1px_2px_rgba(255,255,255,0.28)]"
+                              : isSolo
+                                ? "top-[104px] bg-gradient-to-b from-[#FFFDF9] to-[#EDE5D6] shadow-[0_6px_14px_rgba(64,48,24,0.18),inset_0_1px_2px_#FFFFFF]"
+                                : "top-[62px] bg-gradient-to-b from-[#FFFDF9] to-[#EDE5D6] shadow-[0_6px_14px_rgba(64,48,24,0.18),inset_0_1px_2px_#FFFFFF]"
+                          }`}
+                        >
+                          <span
+                            className={`rounded-full transition-all duration-300 ${
+                              isSolo ? "h-2.5 w-2.5 mb-2" : "h-2 w-2 mb-1"
+                            } ${
+                              isOn
+                                ? "bg-[#F7D774] shadow-[0_0_10px_#F7D774]"
+                                : "bg-[#B8AF9E]"
+                            }`}
+                          />
+                          <Power
+                            className={`${isSolo ? "h-6 w-6" : "h-4 w-4"} ${
+                              isOn ? "text-[#FAF8F3]" : "text-[#6B6153]"
+                            }`}
+                          />
+                        </span>
+                      </button>
+
+                      {isSolo && (
+                        <p className="text-center text-xs font-medium text-[#6B6153]">
+                          {isOn
+                            ? isTr
+                              ? "Kapatmak için anahtarı aşağı alın"
+                              : "Tap switch down to turn off"
+                            : isTr
+                              ? "Açmak için anahtarı yukarı alın"
+                              : "Tap switch up to turn on"}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className={`grid grid-cols-2 gap-3 ${
+                        isSolo ? "my-auto py-4" : "pt-1"
+                      }`}
                     >
-                      <Power className="h-4 w-4 text-[#9E2A2B]" />
-                      <span>{isTr ? "Kapa" : "Turn Off"}</span>
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        disabled={!hasOn}
+                        onClick={() => {
+                          setUnit((prev) =>
+                            prev?.customDevices
+                              ? {
+                                  ...prev,
+                                  customDevices: prev.customDevices.map((c) =>
+                                    c.id === dev.id ? { ...c, lastPowerState: true } : c
+                                  ),
+                                }
+                              : prev
+                          );
+                          void sendCommand(
+                            { target: "tv", buttonName: dev.onButtonId },
+                            `${dev.name} · ${isTr ? "Aç" : "On"}`
+                          );
+                        }}
+                        className={`flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-b from-[#295E3B] to-[#1A3F27] text-xs font-semibold tracking-wide text-[#FAF8F3] shadow-[0_6px_14px_rgba(26,63,39,0.25)] active:scale-95 disabled:opacity-40 cursor-pointer ${
+                          isSolo ? "min-h-[56px] text-sm" : "min-h-[46px]"
+                        }`}
+                      >
+                        <Power className="h-4 w-4" />
+                        <span>{isTr ? "Aç" : "Turn On"}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!hasOff}
+                        onClick={() => {
+                          setUnit((prev) =>
+                            prev?.customDevices
+                              ? {
+                                  ...prev,
+                                  customDevices: prev.customDevices.map((c) =>
+                                    c.id === dev.id ? { ...c, lastPowerState: false } : c
+                                  ),
+                                }
+                              : prev
+                          );
+                          void sendCommand(
+                            { target: "tv", buttonName: dev.offButtonId },
+                            `${dev.name} · ${isTr ? "Kapa" : "Off"}`
+                          );
+                        }}
+                        className={`flex items-center justify-center gap-1.5 rounded-full border border-[#D4CBB8] bg-[#EFE9DC] text-xs font-semibold tracking-wide text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.08)] active:scale-95 disabled:opacity-40 cursor-pointer ${
+                          isSolo ? "min-h-[56px] text-sm" : "min-h-[46px]"
+                        }`}
+                      >
+                        <Power className="h-4 w-4 text-[#9E2A2B]" />
+                        <span>{isTr ? "Kapa" : "Turn Off"}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}

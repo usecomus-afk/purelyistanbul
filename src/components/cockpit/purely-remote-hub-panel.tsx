@@ -80,6 +80,7 @@ interface CustomIrDevice {
   id: string;
   type: CustomDeviceType;
   name: string;
+  singleButton?: boolean;
   onButtonId: string;
   offButtonId: string;
   hasOnSignal: boolean;
@@ -420,6 +421,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [liveHubDoc, setLiveHubDoc] = useState<LiveHubDeviceDoc | null>(null);
   const [newCustomType, setNewCustomType] = useState<CustomDeviceType>("fan");
   const [newCustomName, setNewCustomName] = useState("");
+  const [newCustomSingleButton, setNewCustomSingleButton] = useState(false);
 
   // PurelyIstanbul Hotel/Room linking selector (connects existing PurelyIstanbul QR to this unit!)
   const [linkHotelId, setLinkHotelId] = useState(() => hotels[0]?.id ?? "");
@@ -2107,17 +2109,24 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                       ))}
                     </div>
 
+                    <ToggleLine
+                      label="Tek Tuş (Aç / Kapa Aynı Tuş — Yukarı/Aşağı Anahtar)"
+                      checked={newCustomSingleButton}
+                      onChange={setNewCustomSingleButton}
+                    />
+
                     <form
                       className="flex flex-col gap-2 sm:flex-row"
                       onSubmit={(e) => {
                         e.preventDefault();
                         if (!newCustomName.trim()) return;
-                        void runAction("Özel cihaz eklendi. Şimdi Aç/Kapa sinyallerini kaydedin.", async () => {
+                        void runAction("Özel cihaz eklendi. Şimdi kumanda sinyalini kaydedin.", async () => {
                           await callFn("upsertCustomDevice", {
                             propertyId: selectedPropId,
                             unitId: selectedUnit.id,
                             type: newCustomType,
                             name: newCustomName.trim(),
+                            singleButton: newCustomSingleButton,
                           });
                           setNewCustomName("");
                         });
@@ -2186,45 +2195,85 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6B6B55]">
                                     <span>{typeMeta?.label || "Cihaz"}</span>
                                     <span>·</span>
-                                    <span className={hasOn ? "font-medium text-[#3B6D11]" : "text-[#9C4E24]"}>
-                                      {hasOn ? "Aç Sinyali Hazır" : "Aç Kayıtsız"}
-                                    </span>
-                                    <span>·</span>
-                                    <span className={hasOff ? "font-medium text-[#3B6D11]" : "text-[#9C4E24]"}>
-                                      {hasOff ? "Kapa Sinyali Hazır" : "Kapa Kayıtsız"}
-                                    </span>
+                                    {dev.singleButton ? (
+                                      <span className={hasOn ? "font-medium text-[#3B6D11]" : "text-[#9C4E24]"}>
+                                        {hasOn ? "Tek Tuş Sinyali Hazır (Yukarı/Aşağı Anahtar)" : "Tek Tuş Kayıtsız"}
+                                      </span>
+                                    ) : (
+                                      <>
+                                        <span className={hasOn ? "font-medium text-[#3B6D11]" : "text-[#9C4E24]"}>
+                                          {hasOn ? "Aç Sinyali Hazır" : "Aç Kayıtsız"}
+                                        </span>
+                                        <span>·</span>
+                                        <span className={hasOff ? "font-medium text-[#3B6D11]" : "text-[#9C4E24]"}>
+                                          {hasOff ? "Kapa Sinyali Hazır" : "Kapa Kayıtsız"}
+                                        </span>
+                                      </>
+                                    )}
                                   </div>
                                 </div>
                               </div>
 
-                              <button
-                                type="button"
-                                aria-label={`${dev.name} cihazını sil`}
-                                disabled={busy}
-                                onClick={() =>
-                                  void runAction(`${dev.name} silindi.`, async () => {
-                                    await callFn("deleteCustomDevice", {
-                                      propertyId: selectedPropId,
-                                      unitId: selectedUnit.id,
-                                      deviceId: dev.id,
-                                    });
-                                  })
-                                }
-                                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction(
+                                      dev.singleButton
+                                        ? `${dev.name} çift tuş (Aç/Kapa ayrı) moduna alındı.`
+                                        : `${dev.name} tek tuş (yukarı/aşağı anahtar) moduna alındı.`,
+                                      async () => {
+                                        await callFn("upsertCustomDevice", {
+                                          propertyId: selectedPropId,
+                                          unitId: selectedUnit.id,
+                                          deviceId: dev.id,
+                                          type: dev.type,
+                                          name: dev.name,
+                                          singleButton: !dev.singleButton,
+                                        });
+                                      }
+                                    )
+                                  }
+                                  className={`min-h-[38px] rounded-lg border px-2.5 text-[11px] font-semibold transition ${
+                                    dev.singleButton
+                                      ? "border-[#C0DD97] bg-[#EAF3DE] text-[#3B6D11]"
+                                      : "border-[#C8C4B0] bg-[#F6F1E8] text-[#6B6B55]"
+                                  }`}
+                                >
+                                  {dev.singleButton ? "Tek Tuş Anahtar ✓" : "Tek Tuş Yap"}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`${dev.name} cihazını sil`}
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction(`${dev.name} silindi.`, async () => {
+                                      await callFn("deleteCustomDevice", {
+                                        propertyId: selectedPropId,
+                                        unitId: selectedUnit.id,
+                                        deviceId: dev.id,
+                                      });
+                                    })
+                                  }
+                                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
                             </div>
 
-                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                              {/* ON Signal Controls */}
+                            <div className={`grid grid-cols-1 gap-2 ${dev.singleButton ? "" : "sm:grid-cols-2"}`}>
+                              {/* ON (or Single Toggle) Signal Controls */}
                               <div className="flex items-center gap-2 rounded-xl border border-[#C8C4B0]/60 bg-[#F6F1E8]/70 p-2">
                                 <button
                                   type="button"
                                   disabled={busy || !selectedUnit.hubMac}
                                   onClick={() =>
                                     void runAction(
-                                      `Hub "${dev.name} Aç" sinyali için dinliyor. Fiziksel kumandadan AÇ tuşuna basın.`,
+                                      dev.singleButton
+                                        ? `Hub "${dev.name} Aç/Kapa" tek tuşu için dinliyor. Fiziksel kumandadan tuşa basın.`
+                                        : `Hub "${dev.name} Aç" sinyali için dinliyor. Fiziksel kumandadan AÇ tuşuna basın.`,
                                       async () => {
                                         await callFn("sendManagerCommand", {
                                           propertyId: selectedPropId,
@@ -2233,7 +2282,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                             type: "ir_learn_start",
                                             buttonName: dev.onButtonId,
                                             category: typeMeta?.category || "other",
-                                            label: `${dev.name} Aç`,
+                                            label: dev.singleButton ? `${dev.name} Aç/Kapa` : `${dev.name} Aç`,
                                             customDeviceId: dev.id,
                                             customSlot: "on",
                                           },
@@ -2253,9 +2302,13 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                   <span>
                                     {learningOn
                                       ? "Dinleniyor… Tuşa Basın"
-                                      : hasOn
-                                        ? "Aç Yeniden Kaydet"
-                                        : "Aç Sinyali Kaydet"}
+                                      : dev.singleButton
+                                        ? hasOn
+                                          ? "Aç / Kapa Sinyalini Yeniden Kaydet"
+                                          : "Aç / Kapa Sinyali Kaydet"
+                                        : hasOn
+                                          ? "Aç Yeniden Kaydet"
+                                          : "Aç Sinyali Kaydet"}
                                   </span>
                                 </button>
                                 {hasOn && (
@@ -2263,7 +2316,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                     type="button"
                                     disabled={busy}
                                     onClick={() =>
-                                      void runAction(`${dev.name} Aç testi gönderildi.`, async () => {
+                                      void runAction(`${dev.name} testi gönderildi.`, async () => {
                                         await callFn("sendManagerCommand", {
                                           propertyId: selectedPropId,
                                           unitId: selectedUnit.id,
@@ -2281,7 +2334,8 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                 )}
                               </div>
 
-                              {/* OFF Signal Controls */}
+                              {/* OFF Signal Controls (only for separate On/Off remotes) */}
+                              {!dev.singleButton && (
                               <div className="flex items-center gap-2 rounded-xl border border-[#C8C4B0]/60 bg-[#F6F1E8]/70 p-2">
                                 <button
                                   type="button"
@@ -2344,6 +2398,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                   </button>
                                 )}
                               </div>
+                              )}
                             </div>
                           </div>
                         );
