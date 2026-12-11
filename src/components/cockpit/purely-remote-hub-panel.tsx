@@ -31,6 +31,7 @@ import {
   ExternalLink,
   Fan,
   Flame,
+  Lightbulb,
   Link2,
   Loader2,
   Lock,
@@ -63,6 +64,7 @@ type DetailTab = "autonomy" | "scenarios" | "devices" | "hardware" | "pwa_qr";
 type CustomDeviceType =
   | "tv"
   | "ac"
+  | "lighting"
   | "fan"
   | "fireplace"
   | "shutter"
@@ -201,6 +203,8 @@ interface RemoteScenario {
   triggerType:
     | "door_open"
     | "door_closed"
+    | "light_dark"
+    | "light_bright"
     | "temp_above"
     | "temp_below"
     | "humidity_above"
@@ -208,15 +212,24 @@ interface RemoteScenario {
     | "checkout_reached"
     | "unoccupied_timeout";
   thresholdValue: number;
-  actionType: "ac_off" | "ac_set" | "tv_off" | "lock_pwa" | "notify_manager";
+  actionType:
+    | "ac_off"
+    | "ac_set"
+    | "tv_off"
+    | "custom_device_on"
+    | "custom_device_off"
+    | "lock_pwa"
+    | "notify_manager";
   actionTempC?: number | null;
   actionMode?: HvacMode | null;
+  actionCustomDeviceId?: string | null;
 }
 
 interface RemoteBleSensor {
   id: string;
   name?: string;
   door: "open" | "closed" | "left_open";
+  light?: "bright" | "dark" | null;
   battery?: number | null;
   rssi?: number | null;
 }
@@ -229,11 +242,12 @@ const CUSTOM_DEVICE_TYPES: {
 }[] = [
   { id: "tv", label: "TV", placeholder: "Ör. Yatak Odası TV", category: "tv" },
   { id: "ac", label: "Klima", placeholder: "Ör. Salon Klima", category: "ac" },
+  { id: "lighting", label: "Aydınlatma", placeholder: "Ör. Salon Avize / LED Şerit", category: "other" },
   { id: "fan", label: "Vantilatör", placeholder: "Ör. Tavan Vantilatörü", category: "other" },
   { id: "fireplace", label: "Şömine", placeholder: "Ör. Salon Şömine", category: "other" },
   { id: "shutter", label: "Panjur", placeholder: "Ör. Balkon Panjur", category: "other" },
   { id: "awning", label: "Gölgelik", placeholder: "Ör. Teras Gölgelik", category: "other" },
-  { id: "other", label: "Diğer", placeholder: "Ör. Ses Sistemi / Aydınlatma", category: "other" },
+  { id: "other", label: "Diğer", placeholder: "Ör. Ses Sistemi / Perde", category: "other" },
 ];
 
 function CustomDeviceIcon({
@@ -248,6 +262,8 @@ function CustomDeviceIcon({
       return <Tv className={className} />;
     case "ac":
       return <Snowflake className={className} />;
+    case "lighting":
+      return <Lightbulb className={className} />;
     case "fan":
       return <Fan className={className} />;
     case "fireplace":
@@ -368,6 +384,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [scThreshold, setScThreshold] = useState(120);
   const [scAction, setScAction] = useState<RemoteScenario["actionType"]>("ac_off");
   const [scActionTemp, setScActionTemp] = useState(23);
+  const [scActionCustomDeviceId, setScActionCustomDeviceId] = useState("");
 
   const [hubMacInput, setHubMacInput] = useState("9C:CC:01:61:56:C4");
   const [hubIpInput, setHubIpInput] = useState("192.168.1.109");
@@ -1473,25 +1490,46 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         className="comus-input min-h-[44px]"
                       >
                         <option value="door_open">Kapı / Pencere Açılırsa</option>
+                        <option value="door_closed">Kapı / Pencere Kapanırsa</option>
+                        <option value="light_dark">Ortam Karanlık Olursa (Işık Sensörü)</option>
+                        <option value="light_bright">Ortam Aydınlık Olursa (Işık Sensörü)</option>
                         <option value="temp_above">Sıcaklık Üzerine Çıkarsa (°C)</option>
                         <option value="temp_below">Sıcaklık Altına Düşerse (°C)</option>
                         <option value="humidity_above">Nem Üzerine Çıkarsa (%)</option>
                         <option value="unoccupied_timeout">Boş Oda Süresi Dolunca (dk)</option>
                       </select>
-                      <input
-                        type="number"
-                        value={scThreshold}
-                        onChange={(e) => setScThreshold(Number(e.target.value))}
-                        className="comus-input min-h-[44px]"
-                      />
+                      {["temp_above", "temp_below", "humidity_above", "unoccupied_timeout"].includes(scTrigger) ? (
+                        <input
+                          type="number"
+                          value={scThreshold}
+                          onChange={(e) => setScThreshold(Number(e.target.value))}
+                          className="comus-input min-h-[44px]"
+                        />
+                      ) : (
+                        <div className="flex min-h-[44px] items-center rounded-lg border border-dashed border-[#C8C4B0] bg-[#FFFCFA] px-3 text-xs text-[#6B6B55]">
+                          Sensör değişiminde anında tetiklenir
+                        </div>
+                      )}
                       <select
                         value={scAction}
-                        onChange={(e) => setScAction(e.target.value as RemoteScenario["actionType"])}
+                        onChange={(e) => {
+                          const next = e.target.value as RemoteScenario["actionType"];
+                          setScAction(next);
+                          if (
+                            (next === "custom_device_on" || next === "custom_device_off") &&
+                            !scActionCustomDeviceId &&
+                            selectedUnit.customDevices?.[0]
+                          ) {
+                            setScActionCustomDeviceId(selectedUnit.customDevices[0].id);
+                          }
+                        }}
                         className="comus-input min-h-[44px]"
                       >
                         <option value="ac_off">Klimayı Kapat</option>
                         <option value="ac_set">Klimayı Hedef Dereceye Ayarla</option>
                         <option value="tv_off">TV&apos;yi Kapat</option>
+                        <option value="custom_device_on">Özel Cihazı Aç (Aydınlatma / Panjur / Şömine…)</option>
+                        <option value="custom_device_off">Özel Cihazı Kapa (Aydınlatma / Panjur / Şömine…)</option>
                         <option value="notify_manager">Yöneticiye Bildirim Gönder</option>
                       </select>
                       {scAction === "ac_set" && (
@@ -1504,10 +1542,29 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                           className="comus-input min-h-[44px]"
                         />
                       )}
+                      {(scAction === "custom_device_on" || scAction === "custom_device_off") && (
+                        <select
+                          value={scActionCustomDeviceId}
+                          onChange={(e) => setScActionCustomDeviceId(e.target.value)}
+                          className="comus-input min-h-[44px]"
+                        >
+                          <option value="">Cihaz seçin…</option>
+                          {(selectedUnit.customDevices || []).map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
                     <button
                       type="button"
-                      disabled={busy || !scName.trim()}
+                      disabled={
+                        busy ||
+                        !scName.trim() ||
+                        ((scAction === "custom_device_on" || scAction === "custom_device_off") &&
+                          !scActionCustomDeviceId)
+                      }
                       onClick={() =>
                         void runAction("Senaryo kaydedildi.", async () => {
                           await callFn("upsertUnitScenario", {
@@ -1520,6 +1577,10 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                             actionType: scAction,
                             actionTempC: scAction === "ac_set" ? scActionTemp : null,
                             actionMode: scAction === "ac_set" ? "cool" : null,
+                            actionCustomDeviceId:
+                              scAction === "custom_device_on" || scAction === "custom_device_off"
+                                ? scActionCustomDeviceId
+                                : null,
                           });
                           setScName("");
                         })
@@ -1658,6 +1719,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                             )}
                             <span>
                               {s.name || s.id}: {s.door === "closed" ? "Kapalı" : s.door === "left_open" ? "Uzun Açık" : "Açık"}
+                              {s.light ? ` · ${s.light === "bright" ? "Aydınlık" : "Karanlık"}` : ""}
                               {typeof s.battery === "number" ? ` · Pil %${s.battery}` : ""}
                               {typeof s.rssi === "number" ? ` · ${s.rssi} dBm` : ""}
                             </span>

@@ -17,6 +17,7 @@ import {
   Fan,
   Flame,
   Home,
+  Lightbulb,
   Loader2,
   Lock,
   Menu,
@@ -57,6 +58,7 @@ type TimerMinutes = 0 | 15 | 30 | 45 | 60 | 90;
 type CustomDeviceType =
   | "tv"
   | "ac"
+  | "lighting"
   | "fan"
   | "fireplace"
   | "shutter"
@@ -77,6 +79,7 @@ interface CustomIrDevice {
 const CUSTOM_TYPE_LABELS: Record<CustomDeviceType, { tr: string; en: string }> = {
   tv: { tr: "TV", en: "TV" },
   ac: { tr: "Klima", en: "AC" },
+  lighting: { tr: "Aydınlatma", en: "Lighting" },
   fan: { tr: "Vantilatör", en: "Fan" },
   fireplace: { tr: "Şömine", en: "Fireplace" },
   shutter: { tr: "Panjur", en: "Shutter" },
@@ -96,6 +99,8 @@ function GuestCustomDeviceIcon({
       return <Tv className={className} />;
     case "ac":
       return <Snowflake className={className} />;
+    case "lighting":
+      return <Lightbulb className={className} />;
     case "fan":
       return <Fan className={className} />;
     case "fireplace":
