@@ -76,6 +76,18 @@ type CustomDeviceType =
   | "awning"
   | "other";
 
+interface CustomDeviceAutomation {
+  sunsetOnEnabled: boolean;
+  sunsetOffTime?: string | null;
+  sensorLightAutoEnabled: boolean;
+  scheduleEnabled: boolean;
+  scheduleStartTime?: string | null;
+  scheduleEndTime?: string | null;
+  lastAutoState?: boolean | null;
+  lastAutoReason?: string | null;
+  lastAutoAt?: string | null;
+}
+
 interface CustomIrDevice {
   id: string;
   type: CustomDeviceType;
@@ -86,6 +98,7 @@ interface CustomIrDevice {
   hasOnSignal: boolean;
   hasOffSignal: boolean;
   lastPowerState?: boolean | null;
+  automation?: CustomDeviceAutomation | null;
   createdAt?: string;
 }
 
@@ -2669,6 +2682,131 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                 )}
                               </div>
                               )}
+                            </div>
+
+                            {/* Otonom Işık / Çalışma Kuralları (Gün Batımı · Işık Sensörü · Saat Aralığı) */}
+                            <div className="space-y-2 rounded-xl border border-[#C0DD97]/80 bg-[#F6F1E8]/70 p-3">
+                              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#3B6D11]">
+                                Otonom Çalışma Kuralları (Gün Batımı · Işık Sensörü · Saat Aralığı)
+                              </div>
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction(
+                                      dev.automation?.sunsetOnEnabled
+                                        ? `${dev.name} gün batımı kuralı kapatıldı.`
+                                        : `${dev.name} gün batımında otomatik açılacak.`,
+                                      async () => {
+                                        await callFn("updateCustomDeviceAutomation", {
+                                          propertyId: selectedPropId,
+                                          unitId: selectedUnit.id,
+                                          deviceId: dev.id,
+                                          automation: {
+                                            sunsetOnEnabled: !dev.automation?.sunsetOnEnabled,
+                                            sunsetOffTime: dev.automation?.sunsetOffTime ?? "23:30",
+                                            sensorLightAutoEnabled: Boolean(
+                                              dev.automation?.sensorLightAutoEnabled
+                                            ),
+                                            scheduleEnabled: Boolean(dev.automation?.scheduleEnabled),
+                                            scheduleStartTime:
+                                              dev.automation?.scheduleStartTime ?? "18:00",
+                                            scheduleEndTime:
+                                              dev.automation?.scheduleEndTime ?? "23:30",
+                                          },
+                                        });
+                                      }
+                                    )
+                                  }
+                                  className={`min-h-[42px] rounded-lg border px-2.5 text-xs font-semibold transition ${
+                                    dev.automation?.sunsetOnEnabled
+                                      ? "border-[#3B6D11] bg-[#3B6D11] text-white"
+                                      : "border-[#C8C4B0] bg-white text-[#2C2C1A]"
+                                  }`}
+                                >
+                                  Gün Batımında Aç {dev.automation?.sunsetOnEnabled ? "✓" : ""}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction(
+                                      dev.automation?.sensorLightAutoEnabled
+                                        ? `${dev.name} ışık sensörü kuralı kapatıldı.`
+                                        : `${dev.name} karanlıkta açılıp aydınlıkta kapanacak.`,
+                                      async () => {
+                                        await callFn("updateCustomDeviceAutomation", {
+                                          propertyId: selectedPropId,
+                                          unitId: selectedUnit.id,
+                                          deviceId: dev.id,
+                                          automation: {
+                                            sunsetOnEnabled: Boolean(
+                                              dev.automation?.sunsetOnEnabled
+                                            ),
+                                            sunsetOffTime: dev.automation?.sunsetOffTime ?? "23:30",
+                                            sensorLightAutoEnabled:
+                                              !dev.automation?.sensorLightAutoEnabled,
+                                            scheduleEnabled: Boolean(dev.automation?.scheduleEnabled),
+                                            scheduleStartTime:
+                                              dev.automation?.scheduleStartTime ?? "18:00",
+                                            scheduleEndTime:
+                                              dev.automation?.scheduleEndTime ?? "23:30",
+                                          },
+                                        });
+                                      }
+                                    )
+                                  }
+                                  className={`min-h-[42px] rounded-lg border px-2.5 text-xs font-semibold transition ${
+                                    dev.automation?.sensorLightAutoEnabled
+                                      ? "border-[#3B6D11] bg-[#3B6D11] text-white"
+                                      : "border-[#C8C4B0] bg-white text-[#2C2C1A]"
+                                  }`}
+                                >
+                                  Işık Sensörü {dev.automation?.sensorLightAutoEnabled ? "✓" : ""}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction(
+                                      dev.automation?.scheduleEnabled
+                                        ? `${dev.name} saat aralığı kapatıldı.`
+                                        : `${dev.name} saat aralığı (${dev.automation?.scheduleStartTime || "18:00"}–${dev.automation?.scheduleEndTime || "23:30"}) açıldı.`,
+                                      async () => {
+                                        await callFn("updateCustomDeviceAutomation", {
+                                          propertyId: selectedPropId,
+                                          unitId: selectedUnit.id,
+                                          deviceId: dev.id,
+                                          automation: {
+                                            sunsetOnEnabled: Boolean(
+                                              dev.automation?.sunsetOnEnabled
+                                            ),
+                                            sunsetOffTime: dev.automation?.sunsetOffTime ?? "23:30",
+                                            sensorLightAutoEnabled: Boolean(
+                                              dev.automation?.sensorLightAutoEnabled
+                                            ),
+                                            scheduleEnabled: !dev.automation?.scheduleEnabled,
+                                            scheduleStartTime:
+                                              dev.automation?.scheduleStartTime ?? "18:00",
+                                            scheduleEndTime:
+                                              dev.automation?.scheduleEndTime ?? "23:30",
+                                          },
+                                        });
+                                      }
+                                    )
+                                  }
+                                  className={`min-h-[42px] rounded-lg border px-2.5 text-xs font-semibold transition ${
+                                    dev.automation?.scheduleEnabled
+                                      ? "border-[#3B6D11] bg-[#3B6D11] text-white"
+                                      : "border-[#C8C4B0] bg-white text-[#2C2C1A]"
+                                  }`}
+                                >
+                                  Saat ({dev.automation?.scheduleStartTime || "18:00"}–
+                                  {dev.automation?.scheduleEndTime || "23:30"}){" "}
+                                  {dev.automation?.scheduleEnabled ? "✓" : ""}
+                                </button>
+                              </div>
                             </div>
                           </div>
                         );

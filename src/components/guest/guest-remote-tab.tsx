@@ -30,6 +30,7 @@ import {
   Snowflake,
   Sparkles,
   Sun,
+  Sunset,
   Thermometer,
   Tv,
   Tv2,
@@ -65,6 +66,18 @@ type CustomDeviceType =
   | "awning"
   | "other";
 
+interface CustomDeviceAutomation {
+  sunsetOnEnabled: boolean;
+  sunsetOffTime?: string | null;
+  sensorLightAutoEnabled: boolean;
+  scheduleEnabled: boolean;
+  scheduleStartTime?: string | null;
+  scheduleEndTime?: string | null;
+  lastAutoState?: boolean | null;
+  lastAutoReason?: string | null;
+  lastAutoAt?: string | null;
+}
+
 interface CustomIrDevice {
   id: string;
   type: CustomDeviceType;
@@ -75,6 +88,29 @@ interface CustomIrDevice {
   hasOnSignal: boolean;
   hasOffSignal: boolean;
   lastPowerState?: boolean | null;
+  automation?: CustomDeviceAutomation | null;
+}
+
+function estimateLocalSunsetHHMM(lat = 41.0082, lon = 28.9784): string {
+  const now = new Date();
+  const start = new Date(now.getFullYear(), 0, 0);
+  const doy = Math.floor((now.getTime() - start.getTime()) / 86_400_000);
+  const rad = Math.PI / 180;
+  const deg = 180 / Math.PI;
+  const lngHour = lon / 15;
+  const t = doy + (18 - lngHour) / 24;
+  const M = 0.9856 * t - 3.289;
+  const L = (((M + 1.916 * Math.sin(M * rad) + 0.02 * Math.sin(2 * M * rad) + 282.634) % 360) + 360) % 360;
+  let RA = ((deg * Math.atan(0.91764 * Math.tan(L * rad))) % 360 + 360) % 360;
+  RA = (RA + (Math.floor(L / 90) * 90 - Math.floor(RA / 90) * 90)) / 15;
+  const sinDec = 0.39782 * Math.sin(L * rad);
+  const cosDec = Math.cos(Math.asin(sinDec));
+  const cosH = (Math.cos(90.833 * rad) - sinDec * Math.sin(lat * rad)) / (cosDec * Math.cos(lat * rad));
+  if (cosH > 1 || cosH < -1) return "18:00";
+  const H = (deg * Math.acos(cosH)) / 15;
+  const UT = (((H + RA - 0.06571 * t - 6.622 - lngHour) % 24) + 24) % 24;
+  const localMins = ((Math.round(UT * 60 - now.getTimezoneOffset()) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(localMins / 60)).padStart(2, "0")}:${String(localMins % 60).padStart(2, "0")}`;
 }
 
 const CUSTOM_TYPE_LABELS: Record<CustomDeviceType, { tr: string; en: string }> = {
@@ -297,6 +333,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
 
   const isTrRef = useRef(isTr);
   isTrRef.current = isTr;
+  const optimisticCustomPowerRef = useRef<Map<string, { state: boolean; untilMs: number }>>(new Map());
 
   const hotelId = (hotel?.id || "").trim();
   const roomKey = (roomNumber || "").trim();
@@ -445,6 +482,18 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
               : "Your stay has ended and remote control has been locked.",
           });
           return;
+        }
+        const nowSnapMs = Date.now();
+        if (Array.isArray(data.customDevices) && optimisticCustomPowerRef.current.size > 0) {
+          data.customDevices = data.customDevices.map((c) => {
+            const pending = optimisticCustomPowerRef.current.get(c.id);
+            if (!pending) return c;
+            if (nowSnapMs > pending.untilMs || c.lastPowerState === pending.state) {
+              optimisticCustomPowerRef.current.delete(c.id);
+              return c;
+            }
+            return { ...c, lastPowerState: pending.state };
+          });
         }
         setUnit(data);
       },
@@ -1347,6 +1396,10 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
 
               const handleSingleToggle = () => {
                 const nextState = !isOn;
+                optimisticCustomPowerRef.current.set(dev.id, {
+                  state: nextState,
+                  untilMs: Date.now() + 3000,
+                });
                 setUnit((prev) =>
                   prev?.customDevices
                     ? {
@@ -1358,10 +1411,47 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                     : prev
                 );
                 void sendCommand(
-                  { target: "tv", buttonName: toggleButtonId },
+                  {
+                    target: "tv",
+                    buttonName: toggleButtonId,
+                    desiredPowerState: nextState,
+                  },
                   `${dev.name} · ${nextState ? (isTr ? "Açık" : "On") : isTr ? "Kapalı" : "Off"}`
                 );
               };
+
+              const saveDeviceAutomation = (nextAuto: CustomDeviceAutomation, label: string) => {
+                setUnit((prev) =>
+                  prev?.customDevices
+                    ? {
+                        ...prev,
+                        customDevices: prev.customDevices.map((c) =>
+                          c.id === dev.id ? { ...c, automation: nextAuto } : c
+                        ),
+                      }
+                    : prev
+                );
+                void sendCommand(
+                  {
+                    target: "custom_automation",
+                    deviceId: dev.id,
+                    automation: {
+                      sunsetOnEnabled: nextAuto.sunsetOnEnabled,
+                      sunsetOffTime: nextAuto.sunsetOffTime || null,
+                      sensorLightAutoEnabled: nextAuto.sensorLightAutoEnabled,
+                      scheduleEnabled: nextAuto.scheduleEnabled,
+                      scheduleStartTime: nextAuto.scheduleStartTime || null,
+                      scheduleEndTime: nextAuto.scheduleEndTime || null,
+                    },
+                  },
+                  label
+                );
+              };
+
+              const sunsetLabel = estimateLocalSunsetHHMM(
+                pwaCfg?.latitude ?? 41.0082,
+                pwaCfg?.longitude ?? 28.9784
+              );
 
               return (
                 <div
@@ -1424,7 +1514,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                   {isSingleToggle ? (
                     <div
                       className={`flex flex-1 flex-col items-center justify-center ${
-                        isSolo ? "gap-5 py-4" : "gap-2 py-2"
+                        isSolo ? "gap-2.5 py-2" : "gap-2 py-2"
                       }`}
                     >
                       <button
@@ -1433,8 +1523,8 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                         aria-checked={isOn}
                         aria-label={`${dev.name} ${isOn ? "Kapat" : "Aç"}`}
                         onClick={handleSingleToggle}
-                        className={`group relative flex flex-col items-center justify-between rounded-[34px] border-2 p-2 transition-all duration-300 cursor-pointer active:scale-[0.98] ${
-                          isSolo ? "h-[208px] w-[108px]" : "h-[126px] w-[76px]"
+                        className={`group relative flex flex-col items-center justify-between rounded-[32px] border-2 p-2 transition-all duration-300 cursor-pointer active:scale-[0.98] ${
+                          isSolo ? "h-[160px] w-[96px]" : "h-[126px] w-[76px]"
                         } ${
                           isOn
                             ? "border-[#C0DD97] bg-gradient-to-b from-[#EAF3DE] via-[#E2EED2] to-[#D6E5C1] shadow-[inset_0_4px_12px_rgba(31,74,46,0.16),0_12px_28px_rgba(31,74,46,0.16)]"
@@ -1443,7 +1533,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                       >
                         {/* Top ON track cue */}
                         <span
-                          className={`z-10 pt-2 text-[10px] font-extrabold uppercase tracking-[0.14em] transition-opacity ${
+                          className={`z-10 pt-1.5 text-[10px] font-extrabold uppercase tracking-[0.14em] transition-opacity ${
                             isOn ? "text-[#FAF8F3] opacity-95" : "text-[#6B6153] opacity-65"
                           }`}
                         >
@@ -1452,7 +1542,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
 
                         {/* Bottom OFF track cue */}
                         <span
-                          className={`z-10 pb-2 text-[10px] font-extrabold uppercase tracking-[0.14em] transition-opacity ${
+                          className={`z-10 pb-1.5 text-[10px] font-extrabold uppercase tracking-[0.14em] transition-opacity ${
                             !isOn ? "text-[#2A2620] opacity-90" : "text-[#3B6D11] opacity-55"
                           }`}
                         >
@@ -1462,19 +1552,19 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                         {/* Sliding Vertical Switch Handle (UP = ON, DOWN = OFF) */}
                         <span
                           aria-hidden="true"
-                          className={`pointer-events-none absolute left-2 right-2 flex flex-col items-center justify-center rounded-[26px] transition-all duration-300 ease-out ${
-                            isSolo ? "h-[94px]" : "h-[54px]"
+                          className={`pointer-events-none absolute left-2 right-2 flex flex-col items-center justify-center rounded-[24px] transition-all duration-300 ease-out ${
+                            isSolo ? "h-[70px]" : "h-[54px]"
                           } ${
                             isOn
                               ? "top-2 bg-gradient-to-b from-[#2A623D] to-[#1A3F27] shadow-[0_8px_18px_rgba(26,63,39,0.36),inset_0_1px_2px_rgba(255,255,255,0.28)]"
                               : isSolo
-                                ? "top-[104px] bg-gradient-to-b from-[#FFFDF9] to-[#EDE5D6] shadow-[0_6px_14px_rgba(64,48,24,0.18),inset_0_1px_2px_#FFFFFF]"
+                                ? "top-[78px] bg-gradient-to-b from-[#FFFDF9] to-[#EDE5D6] shadow-[0_6px_14px_rgba(64,48,24,0.18),inset_0_1px_2px_#FFFFFF]"
                                 : "top-[62px] bg-gradient-to-b from-[#FFFDF9] to-[#EDE5D6] shadow-[0_6px_14px_rgba(64,48,24,0.18),inset_0_1px_2px_#FFFFFF]"
                           }`}
                         >
                           <span
                             className={`rounded-full transition-all duration-300 ${
-                              isSolo ? "h-2.5 w-2.5 mb-2" : "h-2 w-2 mb-1"
+                              isSolo ? "h-2 w-2 mb-1.5" : "h-2 w-2 mb-1"
                             } ${
                               isOn
                                 ? "bg-[#F7D774] shadow-[0_0_10px_#F7D774]"
@@ -1482,7 +1572,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                             }`}
                           />
                           <Power
-                            className={`${isSolo ? "h-6 w-6" : "h-4 w-4"} ${
+                            className={`${isSolo ? "h-5 w-5" : "h-4 w-4"} ${
                               isOn ? "text-[#FAF8F3]" : "text-[#6B6153]"
                             }`}
                           />
@@ -1490,7 +1580,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                       </button>
 
                       {isSolo && (
-                        <p className="text-center text-xs font-medium text-[#6B6153]">
+                        <p className="text-center text-[11px] font-medium text-[#6B6153]">
                           {isOn
                             ? isTr
                               ? "Kapatmak için anahtarı aşağı alın"
@@ -1549,7 +1639,7 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                               : prev
                           );
                           void sendCommand(
-                            { target: "tv", buttonName: dev.offButtonId },
+                            { target: "tv", buttonName: dev.offButtonId, desiredPowerState: false },
                             `${dev.name} · ${isTr ? "Kapa" : "Off"}`
                           );
                         }}
@@ -1562,6 +1652,15 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                       </button>
                     </div>
                   )}
+
+                  {/* Autonomous Lighting / Device Control Panel (Sunset, Ambient Light Sensor, Time Schedule) */}
+                  <CustomDeviceAutomationPanel
+                    automation={dev.automation}
+                    sunsetLabel={sunsetLabel}
+                    isTr={isTr}
+                    compact={!isSolo}
+                    onSave={saveDeviceAutomation}
+                  />
                 </div>
               );
             })}
@@ -1569,6 +1668,313 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
         )}
       </div>
     </section>
+  );
+}
+
+function CustomDeviceAutomationPanel({
+  automation,
+  sunsetLabel,
+  isTr,
+  compact,
+  onSave,
+}: {
+  automation?: CustomDeviceAutomation | null;
+  sunsetLabel: string;
+  isTr: boolean;
+  compact: boolean;
+  onSave: (next: CustomDeviceAutomation, label: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(!compact);
+  const current: CustomDeviceAutomation = {
+    sunsetOnEnabled: Boolean(automation?.sunsetOnEnabled),
+    sunsetOffTime: automation?.sunsetOffTime ?? "23:30",
+    sensorLightAutoEnabled: Boolean(automation?.sensorLightAutoEnabled),
+    scheduleEnabled: Boolean(automation?.scheduleEnabled),
+    scheduleStartTime: automation?.scheduleStartTime ?? "18:00",
+    scheduleEndTime: automation?.scheduleEndTime ?? "23:30",
+  };
+  const [sunsetOffDraft, setSunsetOffDraft] = useState(current.sunsetOffTime || "");
+  const [startDraft, setStartDraft] = useState(current.scheduleStartTime || "18:00");
+  const [endDraft, setEndDraft] = useState(current.scheduleEndTime || "23:30");
+
+  useEffect(() => {
+    setSunsetOffDraft(automation?.sunsetOffTime ?? "");
+    setStartDraft(automation?.scheduleStartTime || "18:00");
+    setEndDraft(automation?.scheduleEndTime || "23:30");
+  }, [automation?.sunsetOffTime, automation?.scheduleStartTime, automation?.scheduleEndTime]);
+
+  const activeCount =
+    (current.sunsetOnEnabled ? 1 : 0) +
+    (current.sensorLightAutoEnabled ? 1 : 0) +
+    (current.scheduleEnabled ? 1 : 0);
+
+  return (
+    <div className="shrink-0 rounded-[18px] border border-[#DFD6C3] bg-[#F3EDE0]/90 p-2.5 text-[#1F1E1A]">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="flex min-h-[34px] w-full items-center justify-between gap-2 px-1 text-left cursor-pointer"
+      >
+        <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#5C5346]">
+          <Sparkles className="h-3.5 w-3.5 text-[#1F4A2E]" />
+          <span>{isTr ? "Otonom Çalışma" : "Smart Automation"}</span>
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+              activeCount > 0
+                ? "bg-[#EAF3DE] text-[#1F4A2E]"
+                : "bg-[#E6DEC9] text-[#6B6153]"
+            }`}
+          >
+            {activeCount > 0
+              ? isTr
+                ? `${activeCount} Aktif`
+                : `${activeCount} Active`
+              : isTr
+                ? "Kapalı"
+                : "Off"}
+          </span>
+          <ChevronDown
+            className={`h-3.5 w-3.5 text-[#6B6153] transition-transform ${
+              expanded ? "rotate-180" : ""
+            }`}
+          />
+        </span>
+      </button>
+
+      {expanded && (
+        <div className="mt-2 space-y-1.5">
+          {/* 1. Sunset Auto-On */}
+          <div className="rounded-xl border border-white/80 bg-[#FAF7F0] px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Sunset className="h-4 w-4 shrink-0 text-[#B86E28]" />
+                <div className="min-w-0">
+                  <div className="truncate text-[11.5px] font-semibold text-[#1F1E1A]">
+                    {isTr ? "Gün Batımında Aç" : "Turn On at Sunset"}
+                  </div>
+                  <div className="text-[10px] text-[#7A6F5E]">
+                    {isTr ? `Gün batımı ~${sunsetLabel}` : `Sunset ~${sunsetLabel}`}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={current.sunsetOnEnabled}
+                onClick={() =>
+                  onSave(
+                    {
+                      ...current,
+                      sunsetOnEnabled: !current.sunsetOnEnabled,
+                      sunsetOffTime: sunsetOffDraft || null,
+                    },
+                    !current.sunsetOnEnabled
+                      ? isTr
+                        ? `Gün batımı (~${sunsetLabel}) aktif`
+                        : "Sunset mode enabled"
+                      : isTr
+                        ? "Gün batımı kuralı kapatıldı"
+                        : "Sunset mode disabled"
+                  )
+                }
+                className={`relative inline-flex h-[26px] w-[44px] shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  current.sunsetOnEnabled ? "bg-[#1F4A2E]" : "bg-[#D5CCB9]"
+                }`}
+              >
+                <span
+                  className={`inline-block h-[20px] w-[20px] transform rounded-full bg-white shadow transition-transform ${
+                    current.sunsetOnEnabled ? "translate-x-[21px]" : "translate-x-[3px]"
+                  }`}
+                />
+              </button>
+            </div>
+
+            {current.sunsetOnEnabled && (
+              <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#ECE4D4] pt-2">
+                <span className="text-[10.5px] font-medium text-[#6B6153]">
+                  {isTr ? "Kapanış saati:" : "Turn off at:"}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="time"
+                    value={sunsetOffDraft}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSunsetOffDraft(val);
+                      onSave(
+                        { ...current, sunsetOnEnabled: true, sunsetOffTime: val || null },
+                        val
+                          ? isTr
+                            ? `Gün batımı → ${val} kapanış`
+                            : `Sunset → Off at ${val}`
+                          : isTr
+                            ? "Gün batımı → Gün doğumu"
+                            : "Sunset → Sunrise"
+                      );
+                    }}
+                    className="h-[32px] rounded-lg border border-[#D8CEBC] bg-white px-2 text-[11px] font-semibold text-[#1F1E1A]"
+                  />
+                  {sunsetOffDraft && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSunsetOffDraft("");
+                        onSave(
+                          { ...current, sunsetOnEnabled: true, sunsetOffTime: null },
+                          isTr ? "Gün doğumunda kapanacak" : "Off at sunrise"
+                        );
+                      }}
+                      className="rounded-lg bg-[#EFE9DC] px-2 py-1 text-[10px] font-semibold text-[#5C5346]"
+                    >
+                      {isTr ? "Gün Doğumu" : "Sunrise"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Ambient Light Sensor Auto On/Off */}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-white/80 bg-[#FAF7F0] px-2.5 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Sun className="h-4 w-4 shrink-0 text-[#8C6D46]" />
+              <div className="min-w-0">
+                <div className="truncate text-[11.5px] font-semibold text-[#1F1E1A]">
+                  {isTr ? "Işık Sensörüne Göre" : "Ambient Light Sensor"}
+                </div>
+                <div className="text-[10px] text-[#7A6F5E]">
+                  {isTr ? "Karanlıkta aç · Aydınlıkta kapa" : "Dark → On · Bright → Off"}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={current.sensorLightAutoEnabled}
+              onClick={() =>
+                onSave(
+                  {
+                    ...current,
+                    sensorLightAutoEnabled: !current.sensorLightAutoEnabled,
+                  },
+                  !current.sensorLightAutoEnabled
+                    ? isTr
+                      ? "Işık sensörü otomasyonu aktif"
+                      : "Light sensor automation on"
+                    : isTr
+                      ? "Işık sensörü otomasyonu kapatıldı"
+                      : "Light sensor automation off"
+                )
+              }
+              className={`relative inline-flex h-[26px] w-[44px] shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                current.sensorLightAutoEnabled ? "bg-[#1F4A2E]" : "bg-[#D5CCB9]"
+              }`}
+            >
+              <span
+                className={`inline-block h-[20px] w-[20px] transform rounded-full bg-white shadow transition-transform ${
+                  current.sensorLightAutoEnabled ? "translate-x-[21px]" : "translate-x-[3px]"
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* 3. Time Range Schedule */}
+          <div className="rounded-xl border border-white/80 bg-[#FAF7F0] px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Clock className="h-4 w-4 shrink-0 text-[#1F4A2E]" />
+                <div className="min-w-0">
+                  <div className="truncate text-[11.5px] font-semibold text-[#1F1E1A]">
+                    {isTr ? "Saat Aralığı" : "Time Schedule"}
+                  </div>
+                  <div className="text-[10px] text-[#7A6F5E]">
+                    {current.scheduleEnabled
+                      ? `${startDraft} – ${endDraft}`
+                      : isTr
+                        ? "Belirli saatlerde açık kalsın"
+                        : "Run between specific hours"}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={current.scheduleEnabled}
+                onClick={() =>
+                  onSave(
+                    {
+                      ...current,
+                      scheduleEnabled: !current.scheduleEnabled,
+                      scheduleStartTime: startDraft || "18:00",
+                      scheduleEndTime: endDraft || "23:30",
+                    },
+                    !current.scheduleEnabled
+                      ? isTr
+                        ? `Saat aralığı (${startDraft}–${endDraft}) aktif`
+                        : `Schedule (${startDraft}–${endDraft}) on`
+                      : isTr
+                        ? "Saat aralığı kapatıldı"
+                        : "Schedule off"
+                  )
+                }
+                className={`relative inline-flex h-[26px] w-[44px] shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  current.scheduleEnabled ? "bg-[#1F4A2E]" : "bg-[#D5CCB9]"
+                }`}
+              >
+                <span
+                  className={`inline-block h-[20px] w-[20px] transform rounded-full bg-white shadow transition-transform ${
+                    current.scheduleEnabled ? "translate-x-[21px]" : "translate-x-[3px]"
+                  }`}
+                />
+              </button>
+            </div>
+
+            {current.scheduleEnabled && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-[#ECE4D4] pt-2">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="time"
+                    aria-label={isTr ? "Başlangıç saati" : "Start time"}
+                    value={startDraft}
+                    onChange={(e) => setStartDraft(e.target.value)}
+                    className="h-[32px] rounded-lg border border-[#D8CEBC] bg-white px-2 text-[11px] font-semibold text-[#1F1E1A]"
+                  />
+                  <span className="text-[11px] font-bold text-[#7A6F5E]">–</span>
+                  <input
+                    type="time"
+                    aria-label={isTr ? "Bitiş saati" : "End time"}
+                    value={endDraft}
+                    onChange={(e) => setEndDraft(e.target.value)}
+                    className="h-[32px] rounded-lg border border-[#D8CEBC] bg-white px-2 text-[11px] font-semibold text-[#1F1E1A]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSave(
+                      {
+                        ...current,
+                        scheduleEnabled: true,
+                        scheduleStartTime: startDraft || "18:00",
+                        scheduleEndTime: endDraft || "23:30",
+                      },
+                      isTr
+                        ? `Çalışma aralığı ${startDraft}–${endDraft} kaydedildi`
+                        : `Schedule ${startDraft}–${endDraft} saved`
+                    )
+                  }
+                  className="min-h-[32px] rounded-lg bg-[#1F4A2E] px-3 text-[11px] font-semibold text-white active:scale-95 cursor-pointer"
+                >
+                  {isTr ? "Kaydet" : "Save"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
