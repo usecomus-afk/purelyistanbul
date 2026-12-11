@@ -124,6 +124,22 @@ interface RemoteUnit {
     reservationCode: string | null;
     qrUrl: string | null;
   };
+  autoOffTimers?: {
+    acOffAt?: Timestamp | null;
+    acMinutes?: number | null;
+    tvOffAt?: Timestamp | null;
+    tvMinutes?: number | null;
+  };
+  energySavings?: {
+    estimatedSavedKwh?: number;
+    doorAutoOffCount?: number;
+    unoccupiedAutoOffCount?: number;
+    checkoutAutoOffCount?: number;
+    timerAutoOffCount?: number;
+    scenarioAutoOffCount?: number;
+    guardrailClampCount?: number;
+    totalInterventions?: number;
+  };
   lastAutonomyAction?: { type: string; reason: string };
 }
 
@@ -218,11 +234,18 @@ interface PurelyRemoteHubPanelProps {
 export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [xeniosStaffReady, setXeniosStaffReady] = useState(false);
+  const [xeniosStaffUid, setXeniosStaffUid] = useState<string | null>(null);
   const [ssoLoading, setSsoLoading] = useState(false);
   const [ssoAttempted, setSsoAttempted] = useState(false);
   const [manualLogout, setManualLogout] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [kwhPriceTry, setKwhPriceTry] = useState<number>(() => {
+    if (typeof window === "undefined") return 4.2;
+    const saved = Number(localStorage.getItem("purely_remote_kwh_price_try"));
+    return Number.isFinite(saved) && saved > 0 ? saved : 4.2;
+  });
 
   const [properties, setProperties] = useState<RemoteProperty[]>([]);
   const [selectedPropId, setSelectedPropId] = useState("");
@@ -343,9 +366,29 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   }, []);
 
   useEffect(() => {
-    if (!authReady || user || ssoAttempted || manualLogout) return;
+    if (!xeniosAuth) {
+      setXeniosStaffReady(true);
+      return;
+    }
+    return onAuthStateChanged(xeniosAuth, (staffUser) => {
+      const nextUid = staffUser && !staffUser.isAnonymous ? staffUser.uid : null;
+      setXeniosStaffUid(nextUid);
+      setXeniosStaffReady(true);
+      if (nextUid) {
+        // Parent panel session became available: allow fresh SSO attempt
+        setSsoAttempted(false);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !xeniosStaffReady || user || ssoAttempted || manualLogout) return;
+    if (!xeniosStaffUid) {
+      setSsoAttempted(true);
+      return;
+    }
     void attemptSsoSignIn(false);
-  }, [authReady, user, ssoAttempted, manualLogout, attemptSsoSignIn]);
+  }, [authReady, xeniosStaffReady, xeniosStaffUid, user, ssoAttempted, manualLogout, attemptSsoSignIn]);
 
   useEffect(() => {
     if (!user) {
@@ -479,7 +522,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
     );
   }
 
-  if (!authReady || (ssoLoading && !user) || (!user && !ssoAttempted && !manualLogout)) {
+  if (!authReady || !xeniosStaffReady || (ssoLoading && !user) || (!user && !ssoAttempted && !manualLogout)) {
     return (
       <div className="flex min-h-[220px] items-center justify-center gap-2 text-sm text-[#6B6B55]">
         <Loader2 className="h-4 w-4 animate-spin" />
@@ -656,6 +699,113 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
           </button>
         </form>
       </div>
+
+      {/* Property-Wide & Unit Real Energy + Cost Savings Card */}
+      {(() => {
+        const totals = units.reduce(
+          (acc, u) => {
+            const s = u.energySavings;
+            if (!s) return acc;
+            return {
+              kwh: acc.kwh + (Number(s.estimatedSavedKwh) || 0),
+              door: acc.door + (Number(s.doorAutoOffCount) || 0),
+              unoccupied: acc.unoccupied + (Number(s.unoccupiedAutoOffCount) || 0),
+              checkout: acc.checkout + (Number(s.checkoutAutoOffCount) || 0),
+              timer: acc.timer + (Number(s.timerAutoOffCount) || 0),
+              scenario: acc.scenario + (Number(s.scenarioAutoOffCount) || 0),
+              clamp: acc.clamp + (Number(s.guardrailClampCount) || 0),
+              interventions: acc.interventions + (Number(s.totalInterventions) || 0),
+            };
+          },
+          { kwh: 0, door: 0, unoccupied: 0, checkout: 0, timer: 0, scenario: 0, clamp: 0, interventions: 0 }
+        );
+        const totalTry = totals.kwh * kwhPriceTry;
+        const unitKwh = Number(selectedUnit?.energySavings?.estimatedSavedKwh) || 0;
+        const unitTry = unitKwh * kwhPriceTry;
+        const formatTry = (v: number) =>
+          new Intl.NumberFormat("tr-TR", {
+            style: "currency",
+            currency: "TRY",
+            maximumFractionDigits: 2,
+          }).format(v);
+
+        return (
+          <div className="comus-card space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-[#3B6D11]">
+                  Akıllı Kumanda &amp; Senaryo Tasarrufu
+                </div>
+                <div className="text-xs text-[#6B6B55]">
+                  Gerçek otonom kapatma, zamanlayıcı ve sıcaklık kısıtı müdahalelerinden hesaplanan harcama tasarrufu
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-[#6B6B55]">
+                <span>Tarife (₺/kWh):</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.5"
+                  max="50"
+                  value={kwhPriceTry}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    if (Number.isFinite(next) && next > 0) {
+                      setKwhPriceTry(next);
+                      try {
+                        localStorage.setItem("purely_remote_kwh_price_try", String(next));
+                      } catch {}
+                    }
+                  }}
+                  className="comus-input min-h-[38px] w-20 text-right font-semibold"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-[#C0DD97] bg-[#EAF3DE] p-3.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
+                  Toplam Tasarruf (Mülk)
+                </div>
+                <div className="mt-1 text-2xl font-bold text-[#2C2C1A]">
+                  {formatTry(totalTry)}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[#3B6D11]">
+                  {totals.kwh.toFixed(2)} kWh · {totals.interventions} otonom müdahale
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#C8C4B0] bg-[#F6F1E8] p-3.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                  Seçili Birim ({selectedUnit ? `Oda ${selectedUnit.roomNumber}` : "—"})
+                </div>
+                <div className="mt-1 text-2xl font-bold text-[#2C2C1A]">
+                  {formatTry(unitTry)}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[#6B6B55]">
+                  {unitKwh.toFixed(2)} kWh tasarruf
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#C8C4B0] bg-[#FFFCFA] p-3.5 text-[11px] text-[#6B6B55] space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                  Müdahale Dağılımı
+                </div>
+                <div className="flex justify-between"><span>Kapı/Pencere Açık Kapatma:</span><strong className="text-[#2C2C1A]">{totals.door}</strong></div>
+                <div className="flex justify-between"><span>Boş Oda / Check-Out:</span><strong className="text-[#2C2C1A]">{totals.unoccupied + totals.checkout}</strong></div>
+                <div className="flex justify-between"><span>15–90 dk Oto Kapatma:</span><strong className="text-[#2C2C1A]">{totals.timer}</strong></div>
+                <div className="flex justify-between"><span>Senaryo &amp; Derece Kısıtı:</span><strong className="text-[#2C2C1A]">{totals.scenario + totals.clamp}</strong></div>
+              </div>
+            </div>
+
+            {totals.interventions === 0 && (
+              <p className="text-[11px] text-[#6B6B55]">
+                Henüz otonom kapatma veya kısıt kaydı oluşmadı; kapı sensörü, check-out, senaryolar veya 15–90 dk otomatik kapatma tetiklendikçe gerçek tasarruf tutarı burada anlık olarak birikecektir.
+              </p>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Main Split: Live Units Grid + Config Panel */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">

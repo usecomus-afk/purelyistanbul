@@ -4,6 +4,7 @@ import { getFirestore, type Firestore } from "firebase/firestore";
 import { getFunctions, type Functions } from "firebase/functions";
 
 const REMOTE_HUB_APP_NAME = "purely-remote-hub";
+const REMOTE_HUB_GUEST_APP_NAME = "purely-remote-hub-guest";
 
 const remoteHubConfig = {
   apiKey: process.env.NEXT_PUBLIC_PURELY_REMOTE_API_KEY || "",
@@ -46,6 +47,30 @@ export function getPurelyRemoteDb(): Firestore {
 export function getPurelyRemoteFunctions(): Functions {
   return getFunctions(
     getPurelyRemoteApp(),
+    process.env.NEXT_PUBLIC_PURELY_REMOTE_REGION || "europe-west3"
+  );
+}
+
+/**
+ * Isolated guest Firebase App so previewing or using GuestRemoteTab never overwrites
+ * a manager's PurelyRemoteHub SSO session on the same device.
+ */
+export function getPurelyRemoteGuestApp(): FirebaseApp {
+  const existing = getApps().find((a) => a.name === REMOTE_HUB_GUEST_APP_NAME);
+  return existing ?? initializeApp(remoteHubConfig, REMOTE_HUB_GUEST_APP_NAME);
+}
+
+export function getPurelyRemoteGuestAuth(): Auth {
+  return getAuth(getPurelyRemoteGuestApp());
+}
+
+export function getPurelyRemoteGuestDb(): Firestore {
+  return getFirestore(getPurelyRemoteGuestApp());
+}
+
+export function getPurelyRemoteGuestFunctions(): Functions {
+  return getFunctions(
+    getPurelyRemoteGuestApp(),
     process.env.NEXT_PUBLIC_PURELY_REMOTE_REGION || "europe-west3"
   );
 }
