@@ -12,6 +12,8 @@ import { LuxuryCategoryIcon } from './luxury-category-icon';
 import { PwaNotificationManager } from '@/lib/pwa-notifications';
 import { BrandMark } from '../brand-mark';
 import { XeniosStore } from '@/lib/store';
+import { onHotelSession } from '@/lib/hotel-auth';
+import { Capacitor } from '@capacitor/core';
 import { 
   Wifi, 
   MapPin, 
@@ -65,6 +67,36 @@ export function HotelHeader({
   const [isGuestSelfKbsEnabled, setIsGuestSelfKbsEnabled] = useState<boolean>(() =>
     XeniosStore.getGuestSelfKbsEnabled(hotel?.id)
   );
+  const [canShowPanelButton, setCanShowPanelButton] = useState<boolean>(
+    () => roomNumber.toUpperCase() === 'TEST'
+  );
+
+  useEffect(() => {
+    const checkLocalAccess = () => {
+      const w = typeof window !== 'undefined' ? (window as any) : null;
+      const isNative = Boolean(
+        Capacitor.isNativePlatform() ||
+          w?.Capacitor?.isNativePlatform?.() ||
+          w?.webkit?.messageHandlers?.bridge
+      );
+      const hasLocalRole =
+        typeof window !== 'undefined' &&
+        (XeniosStore.isHotelPortalLoggedIn() ||
+          localStorage.getItem('xenios_app_role') === 'hotel');
+      if (roomNumber.toUpperCase() === 'TEST' || isNative || hasLocalRole) {
+        setCanShowPanelButton(true);
+      }
+    };
+    checkLocalAccess();
+    const unsub = onHotelSession((session) => {
+      if (session) {
+        setCanShowPanelButton(true);
+      } else {
+        checkLocalAccess();
+      }
+    });
+    return unsub;
+  }, [roomNumber]);
 
   useEffect(() => {
     setUser(XeniosStore.getUser());
@@ -221,7 +253,7 @@ export function HotelHeader({
           </button>
 
           {/* 5. Panel Button (No vertical divider before Panel, matching reference image) */}
-          {roomNumber.toUpperCase() === 'TEST' && (
+          {canShowPanelButton && (
             <a
               href="/hotel-portal"
               className="px-3.5 py-1 rounded-full bg-white/40 hover:bg-white/60 backdrop-blur-md border border-white/70 text-[#5C3D1E] font-bold flex items-center text-[11px] cursor-pointer shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.85),0_2px_6px_rgba(32,24,16,0.06)] transition"
