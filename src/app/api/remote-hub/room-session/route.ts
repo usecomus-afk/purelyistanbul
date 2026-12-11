@@ -95,7 +95,14 @@ export async function GET(req: Request) {
     const targetExact = roomId.toLowerCase();
     const targetNorm = normalizeRoomKey(roomId);
 
-    const matchedRoom = rooms.find((r) => {
+    const isPreviewRoom =
+      targetExact === 'test' ||
+      targetExact === 'demo' ||
+      targetExact === 'preview' ||
+      targetNorm === 'test' ||
+      targetNorm === 'demo';
+
+    let matchedRoom = rooms.find((r) => {
       const rNum = (r.number || '').trim().toLowerCase();
       const rId = (r.id || '').trim().toLowerCase();
       return (
@@ -105,6 +112,11 @@ export async function GET(req: Request) {
           (normalizeRoomKey(rNum) === targetNorm || normalizeRoomKey(rId) === targetNorm))
       );
     });
+
+    // TEST / DEMO önizleme linkinde doğrudan otelin ilk aktif kumandalı odasını aç
+    if (!matchedRoom && isPreviewRoom) {
+      matchedRoom = rooms.find((r) => Boolean(r.remoteHub?.enabled)) || rooms[0];
+    }
 
     const link = matchedRoom?.remoteHub;
     if (!link?.enabled) {
