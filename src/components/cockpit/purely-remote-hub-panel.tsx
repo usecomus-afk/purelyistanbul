@@ -5,7 +5,6 @@ import {
   onAuthStateChanged,
   signInWithCustomToken,
   signInWithEmailAndPassword,
-  signOut,
   type User,
 } from "firebase/auth";
 import { auth as xeniosAuth } from "@/lib/firebase";
@@ -915,10 +914,10 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col justify-between gap-3 border-b border-[#C8C4B0] pb-4 sm:flex-row sm:items-end">
+      <div className="border-b border-[#C8C4B0] pb-4">
         <div>
           <div className="text-xs uppercase tracking-widest text-[#3B6D11]">
-            IoT İklimlendirme · Tasmota IR Hub · Misafir QR Kumanda
+            IoT İklimlendirme · Comus IR Hub · Misafir QR Kumanda
           </div>
           <h1 className="comus-serif text-3xl font-light text-[#2C2C1A] sm:text-4xl">
             Purely<em className="italic text-[#3B6D11]">RemoteHub</em>
@@ -926,23 +925,6 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
           <p className="mt-1 text-sm font-light text-[#6B6B55]">
             Her birim için canlı sıcaklık/nem, açık TV &amp; klima takibi, enerji kısıtlamaları, senaryolar ve mevcut QR kumanda yönetimi.
           </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="comus-badge">
-            <span className="comus-badge-dot" />
-            {user.email || xeniosAuth?.currentUser?.email || "PurelyRemoteHub SSO"}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setManualLogout(true);
-              void signOut(getPurelyRemoteAuth());
-            }}
-            className="comus-btn-ghost min-h-[44px] text-xs text-[#9C4E24]"
-          >
-            Çıkış
-          </button>
         </div>
       </div>
 
@@ -1035,7 +1017,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="rounded-xl border border-[#C0DD97] bg-[#EAF3DE] p-3.5">
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
-                  Toplam Tasarruf (Mülk)
+                  Ortalama Tasarruf (Mülk)
                 </div>
                 <div className="mt-1 flex items-baseline gap-2">
                   <span className="text-2xl font-bold text-[#2C2C1A]">
@@ -1417,7 +1399,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                 </div>
 
                 {/* Live Hairline Stats Grid */}
-                <div className="comus-hairline-grid grid-cols-2 sm:grid-cols-5">
+                <div className="comus-hairline-grid grid-cols-2 sm:grid-cols-3">
                   <div className="comus-hairline-cell !p-3">
                     <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Sıcaklık</div>
                     <div className="mt-1 text-lg font-semibold text-[#2C2C1A]">
@@ -1468,6 +1450,41 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                     <div className="mt-1 text-sm font-semibold text-[#2C2C1A]">
                       {selectedUnit.tvConfig?.power ? "Açık" : "Kapalı"}
                     </div>
+                  </div>
+                  <div className="comus-hairline-cell !p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Bağlantı</div>
+                    {(() => {
+                      const hubOnline = Boolean(selectedUnit.hubMac && liveHubDoc?.online);
+                      const sensorOnline = Boolean(hubOnline && bleSensors.length > 0);
+                      return (
+                        <div className="mt-1 space-y-0.5 text-xs font-semibold">
+                          <div className={`flex items-center gap-1.5 ${hubOnline ? "text-[#3B6D11]" : "text-[#9C4E24]"}`}>
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${hubOnline ? "bg-[#3B6D11]" : "bg-[#9C4E24]"}`}
+                            />
+                            <span>{hubOnline ? "Hub Online" : "Hub Offline"}</span>
+                          </div>
+                          <div
+                            className={`flex items-center gap-1.5 ${
+                              sensorOnline ? "text-[#3B6D11]" : "text-[#6B6B55]"
+                            }`}
+                          >
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${
+                                sensorOnline ? "bg-[#3B6D11]" : "bg-[#B8B2A0]"
+                              }`}
+                            />
+                            <span>
+                              {bleSensors.length === 0
+                                ? "Sensör Yok"
+                                : sensorOnline
+                                  ? `Sensör Online${bleSensors.length > 1 ? ` (${bleSensors.length})` : ""}`
+                                  : "Sensör Offline"}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
