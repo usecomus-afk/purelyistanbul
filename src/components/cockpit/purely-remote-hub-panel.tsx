@@ -65,6 +65,7 @@ type HvacMode = "off" | "cool" | "heat" | "auto" | "dry" | "fan";
 type HvacFanSpeed = "auto" | "min" | "low" | "medium" | "high" | "max";
 type DetailTab = "autonomy" | "scenarios" | "devices" | "hardware" | "pwa_qr";
 type BleSensorRole = "balcony_window" | "entrance_door" | "other";
+type BleSensorProtocol = "bthome" | "xiaomi";
 type CustomDeviceType =
   | "tv"
   | "ac"
@@ -92,6 +93,8 @@ interface NearbyBleSensor {
   mac: string;
   rssi: number;
   name?: string | null;
+  protocol?: BleSensorProtocol;
+  requiresBindkey?: boolean;
 }
 
 interface LiveHubDeviceDoc {
@@ -179,8 +182,11 @@ interface RemoteUnit {
     mac: string;
     name: string;
     role: BleSensorRole;
+    protocol?: BleSensorProtocol;
     door: "open" | "closed" | "left_open";
     light?: "bright" | "dark" | null;
+    illuminanceLux?: number | null;
+    tiltDeg?: number | null;
     battery?: number | null;
     rssi?: number | null;
     lastDoorChangeAt?: Timestamp | null;
@@ -255,8 +261,11 @@ interface RemoteBleSensor {
   name?: string;
   location?: string;
   role?: BleSensorRole;
+  protocol?: BleSensorProtocol;
   door: "open" | "closed" | "left_open";
   light?: "bright" | "dark" | null;
+  illuminanceLux?: number | null;
+  tiltDeg?: number | null;
   battery?: number | null;
   rssi?: number | null;
   lastSeen?: Timestamp | null;
@@ -555,6 +564,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [recCategory, setRecCategory] = useState<"tv" | "ac" | "other">("tv");
   const [recProto, setRecProto] = useState("NEC");
   const [recHex, setRecHex] = useState("");
+  const [sensorProtocol, setSensorProtocol] = useState<BleSensorProtocol>("bthome");
   const [sensorMac, setSensorMac] = useState("");
   const [sensorBindkey, setSensorBindkey] = useState("");
   const [sensorRole, setSensorRole] = useState<BleSensorRole>("balcony_window");
@@ -1969,15 +1979,15 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                     ))}
                   </div>
 
-                  {/* Xiaomi BLE Multi-Sensor Section (Balkon/Pencere + Hane Giriş Kapısı Check-In/Out) */}
+                  {/* BLE Multi-Sensor Section (BTHome v2 1-Click + Xiaomi BLE · Balkon/Pencere + Hane Giriş Kapısı) */}
                   <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
-                          Xiaomi Kapı / Pencere Sensörleri (Çoklu Sensör · BLE · {bleSensors.length} Eşli)
+                          Kapı / Pencere &amp; Ortam Sensörleri (BTHome v2 · Xiaomi BLE · {bleSensors.length} Eşli)
                         </div>
                         <p className="mt-0.5 text-[11px] text-[#6B6B55]">
-                          Bir birime birden fazla sensör ekleyebilirsiniz: Balkon/teras/pencere sensörleri klima kısıtı uygular; <strong>Hane Giriş Kapısı</strong> sensörü klimayı kapatmadan Check-In / Check-Out giriş-çıkış takibi yapar.
+                          <strong>BTHome v2</strong> sensörler (Shelly BLU Door/Window vb.) hiçbir uygulama veya BindKey gerektirmeden <strong>1 tıkla</strong> eklenir. Balkon/pencere sensörleri klima kısıtı uygular; <strong>Hane Giriş Kapısı</strong> sensörü klimayı kapatmadan Check-In / Check-Out takibi yapar.
                         </p>
                       </div>
                     </div>
@@ -2004,34 +2014,107 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                     )}
 
                     {liveHubDoc?.nearbyBleSensors && liveHubDoc.nearbyBleSensors.length > 0 && (
-                      <div className="space-y-1.5 rounded-lg border border-[#C0DD97] bg-[#EAF3DE]/60 p-2.5">
+                      <div className="space-y-2 rounded-lg border border-[#C0DD97] bg-[#EAF3DE]/60 p-2.5">
                         <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
-                          Hub&apos;ın Yakınında Algılanan BLE Cihazları (Seçmek için dokunun)
+                          Hub&apos;ın Yakınında Algılanan BLE Cihazları (BTHome sensörleri 1 tıkla ekleyin)
                         </div>
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="flex flex-wrap gap-2">
                           {liveHubDoc.nearbyBleSensors.map((b) => {
                             const alreadyPaired = bleSensors.some((s) => s.id === b.mac);
+                            const isBthome = b.protocol === "bthome" || b.requiresBindkey === false;
                             return (
-                              <button
+                              <div
                                 key={b.mac}
-                                type="button"
-                                onClick={() => setSensorMac(b.mac)}
-                                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-mono font-medium transition ${
+                                className={`inline-flex min-h-[44px] flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
                                   alreadyPaired
                                     ? "border-[#3B6D11] bg-[#EAF3DE] text-[#3B6D11]"
-                                    : "border-[#C0DD97] bg-white text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                                    : "border-[#C0DD97] bg-white text-[#2C2C1A]"
                                 }`}
                               >
-                                <span>{b.mac}</span>
-                                {b.name && <span className="font-sans text-[#3B6D11]">· {b.name}</span>}
-                                {alreadyPaired && <span className="font-sans font-semibold">· Eşli</span>}
-                                <span className="text-[10px] text-[#6B6B55]">{b.rssi} dBm</span>
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSensorMac(b.mac);
+                                    if (isBthome) setSensorProtocol("bthome");
+                                  }}
+                                  className="inline-flex min-h-[32px] items-center gap-1.5 text-left"
+                                >
+                                  <span className="font-mono">{b.mac}</span>
+                                  {b.name && <span className="text-[#3B6D11]">· {b.name}</span>}
+                                  {isBthome && (
+                                    <span className="rounded bg-[#EAF3DE] px-1.5 py-0.5 text-[10px] font-semibold text-[#2E590C]">
+                                      BTHome · Şifresiz
+                                    </span>
+                                  )}
+                                  {alreadyPaired && (
+                                    <span className="font-semibold text-[#3B6D11]">· Eşli</span>
+                                  )}
+                                  <span className="text-[10px] text-[#6B6B55]">{b.rssi} dBm</span>
+                                </button>
+                                {!alreadyPaired && selectedUnit.hubMac && (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void runAction(
+                                        `${b.name || b.mac} (BTHome v2) 1 tıkla hub'a bağlandı.`,
+                                        async () => {
+                                          const defaultLabel =
+                                            sensorName.trim() ||
+                                            BLE_SENSOR_ROLES.find((r) => r.id === sensorRole)
+                                              ?.defaultName ||
+                                            "Balkon / Pencere";
+                                          await callFn("setXiaomiSensorBindkey", {
+                                            propertyId: selectedPropId,
+                                            unitId: selectedUnit.id,
+                                            sensorMac: b.mac,
+                                            protocol: "bthome",
+                                            bindkey: "",
+                                            sensorName: defaultLabel,
+                                            location: defaultLabel,
+                                            role: sensorRole,
+                                          });
+                                        }
+                                      )
+                                    }
+                                    className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#3B6D11] px-2.5 text-[11px] font-semibold text-white hover:bg-[#2F580D] disabled:opacity-50"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                    <span>{isBthome ? "1 Tıkla Ekle" : "BTHome Ekle"}</span>
+                                  </button>
+                                )}
+                              </div>
                             );
                           })}
                         </div>
                       </div>
                     )}
+
+                    {/* Protocol Toggle: BTHome v2 (Zero App / Zero BindKey) vs Xiaomi MiBeacon */}
+                    <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#D8D3C1] bg-[#EFEADF] p-1">
+                      <button
+                        type="button"
+                        onClick={() => setSensorProtocol("bthome")}
+                        className={`min-h-[44px] rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                          sensorProtocol === "bthome"
+                            ? "bg-[#3B6D11] text-white shadow-sm"
+                            : "text-[#4A4A38] hover:bg-white/60"
+                        }`}
+                      >
+                        BTHome v2 (BindKey Yok)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSensorProtocol("xiaomi")}
+                        className={`min-h-[44px] rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                          sensorProtocol === "xiaomi"
+                            ? "bg-[#3B6D11] text-white shadow-sm"
+                            : "text-[#4A4A38] hover:bg-white/60"
+                        }`}
+                      >
+                        Xiaomi (BindKey Gerekli)
+                      </button>
+                    </div>
 
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <select
@@ -2068,44 +2151,73 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                       />
                       <input
                         type="text"
-                        placeholder="Sensör MAC (E4AAECFADB59)"
+                        placeholder={
+                          sensorProtocol === "bthome"
+                            ? "Sensör MAC (örn. B43522FD1A2B)"
+                            : "Sensör MAC (E4AAECFADB59)"
+                        }
                         value={sensorMac}
                         onChange={(e) => setSensorMac(e.target.value)}
-                        className="comus-input min-h-[44px]"
+                        className={`comus-input min-h-[44px] ${sensorProtocol === "bthome" ? "sm:col-span-2" : ""}`}
                       />
-                      <input
-                        type="password"
-                        placeholder="32-hex Bindkey"
-                        value={sensorBindkey}
-                        onChange={(e) => setSensorBindkey(e.target.value)}
-                        className="comus-input min-h-[44px]"
-                      />
+                      {sensorProtocol === "xiaomi" && (
+                        <input
+                          type="password"
+                          placeholder="32-hex Bindkey"
+                          value={sensorBindkey}
+                          onChange={(e) => setSensorBindkey(e.target.value)}
+                          className="comus-input min-h-[44px]"
+                        />
+                      )}
                     </div>
+
+                    {sensorProtocol === "bthome" && (
+                      <div className="rounded-lg border border-[#C0DD97] bg-[#EAF3DE]/60 px-3 py-2 text-[11px] font-medium text-[#2E590C]">
+                        Shelly BLU Door/Window ve standart BTHome v2 sensörler için BindKey veya üretici uygulaması gerekmez — sensör pilini takıp MAC seçerek 1 tıkla bağlayın.
+                      </div>
+                    )}
+
                     <button
                       type="button"
-                      disabled={busy || !selectedUnit.hubMac || sensorMac.replace(/[^A-Fa-f0-9]/g, "").length < 12 || sensorBindkey.replace(/[^A-Fa-f0-9]/g, "").length < 32}
+                      disabled={
+                        busy ||
+                        !selectedUnit.hubMac ||
+                        sensorMac.replace(/[^A-Fa-f0-9]/g, "").length < 12 ||
+                        (sensorProtocol === "xiaomi" &&
+                          sensorBindkey.replace(/[^A-Fa-f0-9]/g, "").length < 32)
+                      }
                       onClick={() =>
-                        void runAction("Xiaomi sensörü hub'a canlı olarak eşlendi.", async () => {
-                          await callFn("setXiaomiSensorBindkey", {
-                            propertyId: selectedPropId,
-                            unitId: selectedUnit.id,
-                            sensorMac,
-                            bindkey: sensorBindkey,
-                            sensorName:
-                              sensorName.trim() ||
-                              BLE_SENSOR_ROLES.find((r) => r.id === sensorRole)?.defaultName ||
-                              "Sensör",
-                            location: sensorName.trim() || "Kapı / Pencere",
-                            role: sensorRole,
-                          });
-                          setSensorMac("");
-                          setSensorBindkey("");
-                        })
+                        void runAction(
+                          sensorProtocol === "bthome"
+                            ? "BTHome v2 sensörü 1 tıkla hub'a eşlendi (BindKey gerekmez)."
+                            : "Xiaomi sensörü hub'a canlı olarak eşlendi.",
+                          async () => {
+                            await callFn("setXiaomiSensorBindkey", {
+                              propertyId: selectedPropId,
+                              unitId: selectedUnit.id,
+                              sensorMac,
+                              protocol: sensorProtocol,
+                              bindkey: sensorProtocol === "xiaomi" ? sensorBindkey : "",
+                              sensorName:
+                                sensorName.trim() ||
+                                BLE_SENSOR_ROLES.find((r) => r.id === sensorRole)?.defaultName ||
+                                "Sensör",
+                              location: sensorName.trim() || "Kapı / Pencere",
+                              role: sensorRole,
+                            });
+                            setSensorMac("");
+                            setSensorBindkey("");
+                          }
+                        )
                       }
                       className="comus-btn-primary min-h-[44px]"
                     >
                       <Plus className="h-4 w-4" />
-                      <span>Sensörü Hub&apos;a Eşle</span>
+                      <span>
+                        {sensorProtocol === "bthome"
+                          ? "BTHome Sensörü Hub'a Eşle"
+                          : "Xiaomi Sensörü Hub'a Eşle"}
+                      </span>
                     </button>
                     {bleSensors.length > 0 && (
                       <div className="space-y-2 pt-1">
@@ -2114,6 +2226,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                             (r) => r.id === (s.role || "balcony_window")
                           );
                           const isEntrance = s.role === "entrance_door";
+                          const isBthome = s.protocol === "bthome";
                           const isOpen = s.door === "open" || s.door === "left_open";
                           const lastTime = formatShortTime(s.lastDoorChangeAt);
                           return (
@@ -2140,6 +2253,9 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                   <span className="rounded bg-white/75 px-1.5 py-0.5 text-[10px] font-semibold">
                                     {roleMeta?.badge || "Balkon / Pencere"}
                                   </span>
+                                  <span className="rounded bg-white/75 px-1.5 py-0.5 text-[10px] font-semibold">
+                                    {isBthome ? "BTHome v2" : "Xiaomi"}
+                                  </span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] opacity-90">
                                   <span>
@@ -2150,7 +2266,15 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                         : "Açık"}
                                   </span>
                                   {s.light && (
-                                    <span>· {s.light === "bright" ? "Aydınlık" : "Karanlık"}</span>
+                                    <span>
+                                      · {s.light === "bright" ? "Aydınlık" : "Karanlık"}
+                                      {typeof s.illuminanceLux === "number"
+                                        ? ` (${s.illuminanceLux} lx)`
+                                        : ""}
+                                    </span>
+                                  )}
+                                  {typeof s.tiltDeg === "number" && s.tiltDeg > 0 && (
+                                    <span>· Eğim {s.tiltDeg}°</span>
                                   )}
                                   {lastTime && <span>· Son hareket {lastTime}</span>}
                                   {typeof s.battery === "number" && <span>· Pil %{s.battery}</span>}
