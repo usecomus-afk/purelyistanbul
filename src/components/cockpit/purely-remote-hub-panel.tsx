@@ -12,6 +12,7 @@ import { auth as xeniosAuth } from "@/lib/firebase";
 import {
   addDoc,
   collection,
+  doc,
   onSnapshot,
   query,
   serverTimestamp,
@@ -20,6 +21,7 @@ import {
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import {
+  Blinds,
   Building2,
   Check,
   Copy,
@@ -27,17 +29,22 @@ import {
   DoorOpen,
   Droplets,
   ExternalLink,
+  Fan,
+  Flame,
   Link2,
   Loader2,
   Lock,
   Plus,
+  Power,
   QrCode,
   Radio,
   Sliders,
   Snowflake,
+  Sun,
   Thermometer,
   Trash2,
   Tv,
+  X,
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -52,7 +59,49 @@ import {
 
 type HvacMode = "off" | "cool" | "heat" | "auto" | "dry" | "fan";
 type HvacFanSpeed = "auto" | "min" | "low" | "medium" | "high" | "max";
-type DetailTab = "autonomy" | "scenarios" | "hardware" | "pwa_qr";
+type DetailTab = "autonomy" | "scenarios" | "devices" | "hardware" | "pwa_qr";
+type CustomDeviceType =
+  | "tv"
+  | "ac"
+  | "fan"
+  | "fireplace"
+  | "shutter"
+  | "awning"
+  | "other";
+
+interface CustomIrDevice {
+  id: string;
+  type: CustomDeviceType;
+  name: string;
+  onButtonId: string;
+  offButtonId: string;
+  hasOnSignal: boolean;
+  hasOffSignal: boolean;
+  lastPowerState?: boolean | null;
+  createdAt?: string;
+}
+
+interface NearbyBleSensor {
+  mac: string;
+  rssi: number;
+  name?: string | null;
+}
+
+interface LiveHubDeviceDoc {
+  online?: boolean;
+  rssi?: number | null;
+  firmwareVersion?: string | null;
+  state?: {
+    irLearningMode?: boolean;
+  };
+  irLearnTarget?: {
+    buttonName?: string;
+    label?: string;
+    customDeviceId?: string | null;
+    customSlot?: "on" | "off" | null;
+  } | null;
+  nearbyBleSensors?: NearbyBleSensor[];
+}
 
 interface RemoteProperty {
   id: string;
@@ -109,6 +158,7 @@ interface RemoteUnit {
   hubMac: string | null;
   hvacConfig: RemoteHvacConfig;
   tvConfig: { brand: string; power: boolean; learnedButtons: string[] };
+  customDevices?: CustomIrDevice[];
   autonomy: RemoteAutonomyConfig;
   pwaConfig?: RemotePwaConfig;
   climateState?: {
@@ -168,13 +218,55 @@ interface RemoteBleSensor {
   name?: string;
   door: "open" | "closed" | "left_open";
   battery?: number | null;
+  rssi?: number | null;
+}
+
+const CUSTOM_DEVICE_TYPES: {
+  id: CustomDeviceType;
+  label: string;
+  placeholder: string;
+  category: "tv" | "ac" | "other";
+}[] = [
+  { id: "tv", label: "TV", placeholder: "Ör. Yatak Odası TV", category: "tv" },
+  { id: "ac", label: "Klima", placeholder: "Ör. Salon Klima", category: "ac" },
+  { id: "fan", label: "Vantilatör", placeholder: "Ör. Tavan Vantilatörü", category: "other" },
+  { id: "fireplace", label: "Şömine", placeholder: "Ör. Salon Şömine", category: "other" },
+  { id: "shutter", label: "Panjur", placeholder: "Ör. Balkon Panjur", category: "other" },
+  { id: "awning", label: "Gölgelik", placeholder: "Ör. Teras Gölgelik", category: "other" },
+  { id: "other", label: "Diğer", placeholder: "Ör. Ses Sistemi / Aydınlatma", category: "other" },
+];
+
+function CustomDeviceIcon({
+  type,
+  className = "h-4 w-4",
+}: {
+  type: CustomDeviceType;
+  className?: string;
+}) {
+  switch (type) {
+    case "tv":
+      return <Tv className={className} />;
+    case "ac":
+      return <Snowflake className={className} />;
+    case "fan":
+      return <Fan className={className} />;
+    case "fireplace":
+      return <Flame className={className} />;
+    case "shutter":
+      return <Blinds className={className} />;
+    case "awning":
+      return <Sun className={className} />;
+    default:
+      return <Power className={className} />;
+  }
 }
 
 const AC_BRANDS = [
+  { id: "LG2", label: "Arçelik / Beko Inverter (LG2)" },
+  { id: "Coolix", label: "Arçelik / Beko Klasik (Coolix)" },
   { id: "Daikin", label: "Daikin" },
   { id: "Mitsubishi", label: "Mitsubishi Electric" },
   { id: "MitsubishiHeavy152", label: "Mitsubishi Heavy" },
-  { id: "Coolix", label: "Arçelik / Beko (Coolix)" },
   { id: "VestelAc", label: "Vestel" },
   { id: "LG", label: "LG" },
   { id: "SamsungAc", label: "Samsung" },
@@ -250,6 +342,10 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [scenarios, setScenarios] = useState<RemoteScenario[]>([]);
   const [bleSensors, setBleSensors] = useState<RemoteBleSensor[]>([]);
   const [learnedCount, setLearnedCount] = useState(0);
+  const [learnedIds, setLearnedIds] = useState<Set<string>>(new Set());
+  const [liveHubDoc, setLiveHubDoc] = useState<LiveHubDeviceDoc | null>(null);
+  const [newCustomType, setNewCustomType] = useState<CustomDeviceType>("fan");
+  const [newCustomName, setNewCustomName] = useState("");
 
   // PurelyIstanbul Hotel/Room linking selector (connects existing PurelyIstanbul QR to this unit!)
   const [linkHotelId, setLinkHotelId] = useState(() => hotels[0]?.id ?? "");
@@ -442,6 +538,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
 
     let unsubBle = () => {};
     let unsubLearned = () => {};
+    let unsubDevice = () => {};
     if (selectedUnit.hubMac) {
       unsubBle = onSnapshot(collection(db, "devices", selectedUnit.hubMac, "ble"), (snap) => {
         setBleSensors(
@@ -450,17 +547,26 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
       });
       unsubLearned = onSnapshot(
         collection(db, "devices", selectedUnit.hubMac, "learned"),
-        (snap) => setLearnedCount(snap.size)
+        (snap) => {
+          setLearnedCount(snap.size);
+          setLearnedIds(new Set(snap.docs.map((d) => d.id)));
+        }
       );
+      unsubDevice = onSnapshot(doc(db, "devices", selectedUnit.hubMac), (snap) => {
+        setLiveHubDoc(snap.exists() ? (snap.data() as LiveHubDeviceDoc) : null);
+      });
     } else {
       setBleSensors([]);
       setLearnedCount(0);
+      setLearnedIds(new Set());
+      setLiveHubDoc(null);
     }
 
     return () => {
       unsubScenarios();
       unsubBle();
       unsubLearned();
+      unsubDevice();
     };
   }, [selectedPropId, selectedUnit?.id, selectedUnit?.hubMac]);
 
@@ -1222,6 +1328,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                   [
                     ["autonomy", "Kısıtlar & Limitler", Sliders],
                     ["scenarios", "Senaryolar & BLE", Zap],
+                    ["devices", "Cihaz Tanımla", Radio],
                     ["hardware", "Hub & IR Kütüphane", Tv],
                     ["pwa_qr", "QR & PWA Ayarları", QrCode],
                   ] as const
@@ -1456,14 +1563,44 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                   </div>
 
                   {/* Xiaomi BLE Sensor */}
-                  <div className="space-y-2.5 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
-                      Xiaomi Kapı/Pencere Sensörü 2 (MCCGQ02HL)
+                  <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                          Xiaomi Kapı/Pencere Sensörü 2 (MCCGQ02HL · BLE)
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[#6B6B55]">
+                          Sensör MAC ve 32-hex BindKey kaydedildiğinde anında canlı MQTT üzerinden hub&apos;a (`MI32Key`) yüklenir.
+                        </p>
+                      </div>
                     </div>
+
+                    {liveHubDoc?.nearbyBleSensors && liveHubDoc.nearbyBleSensors.length > 0 && (
+                      <div className="space-y-1.5 rounded-lg border border-[#C0DD97] bg-[#EAF3DE]/60 p-2.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
+                          Hub&apos;ın Yakınında Algılanan BLE Cihazları (Seçmek için dokunun)
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {liveHubDoc.nearbyBleSensors.map((b) => (
+                            <button
+                              key={b.mac}
+                              type="button"
+                              onClick={() => setSensorMac(b.mac)}
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#C0DD97] bg-white px-2.5 text-[11px] font-mono font-medium text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                            >
+                              <span>{b.mac}</span>
+                              {b.name && <span className="font-sans text-[#3B6D11]">· {b.name}</span>}
+                              <span className="text-[10px] text-[#6B6B55]">{b.rssi} dBm</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                       <input
                         type="text"
-                        placeholder="Sensör MAC"
+                        placeholder="Sensör MAC (A4C138...)"
                         value={sensorMac}
                         onChange={(e) => setSensorMac(e.target.value)}
                         className="comus-input min-h-[44px]"
@@ -1485,9 +1622,9 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                     </div>
                     <button
                       type="button"
-                      disabled={busy || !selectedUnit.hubMac || sensorMac.length < 12 || sensorBindkey.length < 32}
+                      disabled={busy || !selectedUnit.hubMac || sensorMac.replace(/[^A-Fa-f0-9]/g, "").length < 12 || sensorBindkey.replace(/[^A-Fa-f0-9]/g, "").length < 32}
                       onClick={() =>
-                        void runAction("Xiaomi sensörü güvenli olarak kaydedildi.", async () => {
+                        void runAction("Xiaomi sensörü hub'a canlı olarak eşlendi.", async () => {
                           await callFn("setXiaomiSensorBindkey", {
                             propertyId: selectedPropId,
                             unitId: selectedUnit.id,
@@ -1499,25 +1636,341 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                           setSensorBindkey("");
                         })
                       }
-                      className="comus-btn-ghost min-h-[44px]"
+                      className="comus-btn-primary min-h-[44px]"
                     >
-                      Sensörü Eşle
+                      Sensörü Hub&apos;a Eşle
                     </button>
                     {bleSensors.length > 0 && (
                       <div className="flex flex-wrap gap-2 pt-1">
                         {bleSensors.map((s) => (
                           <span
                             key={s.id}
-                            className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium ${
                               s.door === "closed"
                                 ? "bg-[#EAF3DE] text-[#3B6D11]"
                                 : "bg-[#F3E3D8] text-[#9C4E24]"
                             }`}
                           >
-                            {s.name || s.id}: {s.door} {typeof s.battery === "number" ? `(%${s.battery})` : ""}
+                            {s.door === "closed" ? (
+                              <DoorClosed className="h-3.5 w-3.5" />
+                            ) : (
+                              <DoorOpen className="h-3.5 w-3.5" />
+                            )}
+                            <span>
+                              {s.name || s.id}: {s.door === "closed" ? "Kapalı" : s.door === "left_open" ? "Uzun Açık" : "Açık"}
+                              {typeof s.battery === "number" ? ` · Pil %${s.battery}` : ""}
+                              {typeof s.rssi === "number" ? ` · ${s.rssi} dBm` : ""}
+                            </span>
                           </span>
                         ))}
                       </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB: Cihaz Tanımla — Custom IR Devices & Physical Remote On/Off Signal Capture */}
+              {detailTab === "devices" && (
+                <div className="space-y-4">
+                  {/* Live Hub IR Learning Indicator Banner */}
+                  {liveHubDoc?.state?.irLearningMode && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C1622F] bg-[#FFF4EE] p-3.5">
+                      <div className="flex items-center gap-2.5 text-xs font-semibold text-[#9C4E24]">
+                        <Radio className="h-4 w-4 animate-pulse shrink-0" />
+                        <span>
+                          Hub IR Alıcısı Dinliyor ({liveHubDoc.irLearnTarget?.label || "Sinyal"}) — Fiziksel kumandanızı hub&apos;a doğrultup tuşa 1 kez basın…
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void runAction("Sinyal kayıt modu kapatıldı.", async () => {
+                            await callFn("sendManagerCommand", {
+                              propertyId: selectedPropId,
+                              unitId: selectedUnit.id,
+                              action: { type: "ir_learn_stop" },
+                            });
+                          })
+                        }
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#C1622F]/40 bg-white px-3 text-xs font-semibold text-[#9C4E24]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>İptal</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Step 1: Add New Custom Device */}
+                  <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                    <div>
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#3B6D11]">
+                        Yeni IR Cihaz Tanımla (Kütüphane Dışı Kumandalar)
+                      </div>
+                      <p className="mt-0.5 text-xs text-[#6B6B55]">
+                        Cihaz türünü seçip adını belirleyin; ardından fiziksel kumandadan Aç ve Kapa sinyallerini hub&apos;a okutarak Misafir QR PWA kumandasına ekleyin.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {CUSTOM_DEVICE_TYPES.map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setNewCustomType(t.id)}
+                          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+                            newCustomType === t.id
+                              ? "border-[#3B6D11] bg-[#3B6D11] text-white shadow-xs"
+                              : "border-[#C8C4B0] bg-[#FFFCFA] text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                          }`}
+                        >
+                          <CustomDeviceIcon type={t.id} className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{t.label}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <form
+                      className="flex flex-col gap-2 sm:flex-row"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!newCustomName.trim()) return;
+                        void runAction("Özel cihaz eklendi. Şimdi Aç/Kapa sinyallerini kaydedin.", async () => {
+                          await callFn("upsertCustomDevice", {
+                            propertyId: selectedPropId,
+                            unitId: selectedUnit.id,
+                            type: newCustomType,
+                            name: newCustomName.trim(),
+                          });
+                          setNewCustomName("");
+                        });
+                      }}
+                    >
+                      <input
+                        type="text"
+                        required
+                        maxLength={60}
+                        placeholder={
+                          CUSTOM_DEVICE_TYPES.find((t) => t.id === newCustomType)?.placeholder ||
+                          "Cihaz adını girin…"
+                        }
+                        value={newCustomName}
+                        onChange={(e) => setNewCustomName(e.target.value)}
+                        className="comus-input min-h-[44px] flex-1"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || !newCustomName.trim() || !selectedUnit.hubMac}
+                        className="comus-btn-primary min-h-[44px] shrink-0"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>Cihaz Ekle</span>
+                      </button>
+                    </form>
+                    {!selectedUnit.hubMac && (
+                      <div className="text-xs text-[#9C4E24]">
+                        Sinyal kaydetmek için önce bu birime bir IR Hub eşleyin.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Step 2: Defined Custom Devices List with 1-Tap On/Off Signal Capture */}
+                  <div className="space-y-2.5">
+                    {(selectedUnit.customDevices || []).length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-[#C8C4B0] bg-[#FFFCFA] p-6 text-center text-xs text-[#6B6B55]">
+                        Bu birimde henüz özel IR cihaz tanımlanmadı. Yukarıdan TV, Klima, Vantilatör, Şömine, Panjur, Gölgelik veya Diğer seçerek ekleyebilirsiniz.
+                      </div>
+                    ) : (
+                      (selectedUnit.customDevices || []).map((dev) => {
+                        const typeMeta = CUSTOM_DEVICE_TYPES.find((t) => t.id === dev.type);
+                        const hasOn = Boolean(dev.hasOnSignal || learnedIds.has(dev.onButtonId));
+                        const hasOff = Boolean(dev.hasOffSignal || learnedIds.has(dev.offButtonId));
+                        const learningOn =
+                          Boolean(liveHubDoc?.state?.irLearningMode) &&
+                          liveHubDoc?.irLearnTarget?.buttonName === dev.onButtonId;
+                        const learningOff =
+                          Boolean(liveHubDoc?.state?.irLearningMode) &&
+                          liveHubDoc?.irLearnTarget?.buttonName === dev.offButtonId;
+
+                        return (
+                          <div
+                            key={dev.id}
+                            className="space-y-3 rounded-xl border border-[#C8C4B0]/80 bg-[#FFFCFA] p-4"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EAF3DE] text-[#3B6D11]">
+                                  <CustomDeviceIcon type={dev.type} className="h-4 w-4" />
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="truncate text-sm font-semibold text-[#2C2C1A]">
+                                    {dev.name}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6B6B55]">
+                                    <span>{typeMeta?.label || "Cihaz"}</span>
+                                    <span>·</span>
+                                    <span className={hasOn ? "font-medium text-[#3B6D11]" : "text-[#9C4E24]"}>
+                                      {hasOn ? "Aç Sinyali Hazır" : "Aç Kayıtsız"}
+                                    </span>
+                                    <span>·</span>
+                                    <span className={hasOff ? "font-medium text-[#3B6D11]" : "text-[#9C4E24]"}>
+                                      {hasOff ? "Kapa Sinyali Hazır" : "Kapa Kayıtsız"}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                aria-label={`${dev.name} cihazını sil`}
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(`${dev.name} silindi.`, async () => {
+                                    await callFn("deleteCustomDevice", {
+                                      propertyId: selectedPropId,
+                                      unitId: selectedUnit.id,
+                                      deviceId: dev.id,
+                                    });
+                                  })
+                                }
+                                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              {/* ON Signal Controls */}
+                              <div className="flex items-center gap-2 rounded-xl border border-[#C8C4B0]/60 bg-[#F6F1E8]/70 p-2">
+                                <button
+                                  type="button"
+                                  disabled={busy || !selectedUnit.hubMac}
+                                  onClick={() =>
+                                    void runAction(
+                                      `Hub "${dev.name} Aç" sinyali için dinliyor. Fiziksel kumandadan AÇ tuşuna basın.`,
+                                      async () => {
+                                        await callFn("sendManagerCommand", {
+                                          propertyId: selectedPropId,
+                                          unitId: selectedUnit.id,
+                                          action: {
+                                            type: "ir_learn_start",
+                                            buttonName: dev.onButtonId,
+                                            category: typeMeta?.category || "other",
+                                            label: `${dev.name} Aç`,
+                                            customDeviceId: dev.id,
+                                            customSlot: "on",
+                                          },
+                                        });
+                                      }
+                                    )
+                                  }
+                                  className={`flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
+                                    learningOn
+                                      ? "bg-[#C1622F] text-white animate-pulse"
+                                      : hasOn
+                                        ? "bg-[#EAF3DE] text-[#3B6D11] border border-[#C0DD97]"
+                                        : "bg-[#3B6D11] text-white"
+                                  }`}
+                                >
+                                  <Radio className="h-3.5 w-3.5 shrink-0" />
+                                  <span>
+                                    {learningOn
+                                      ? "Dinleniyor… Tuşa Basın"
+                                      : hasOn
+                                        ? "Aç Yeniden Kaydet"
+                                        : "Aç Sinyali Kaydet"}
+                                  </span>
+                                </button>
+                                {hasOn && (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void runAction(`${dev.name} Aç testi gönderildi.`, async () => {
+                                        await callFn("sendManagerCommand", {
+                                          propertyId: selectedPropId,
+                                          unitId: selectedUnit.id,
+                                          action: {
+                                            type: "ir_send_learned",
+                                            buttonName: dev.onButtonId,
+                                          },
+                                        });
+                                      })
+                                    }
+                                    className="comus-btn-ghost min-h-[44px] shrink-0 px-3 text-xs"
+                                  >
+                                    Test
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* OFF Signal Controls */}
+                              <div className="flex items-center gap-2 rounded-xl border border-[#C8C4B0]/60 bg-[#F6F1E8]/70 p-2">
+                                <button
+                                  type="button"
+                                  disabled={busy || !selectedUnit.hubMac}
+                                  onClick={() =>
+                                    void runAction(
+                                      `Hub "${dev.name} Kapa" sinyali için dinliyor. Fiziksel kumandadan KAPA tuşuna basın.`,
+                                      async () => {
+                                        await callFn("sendManagerCommand", {
+                                          propertyId: selectedPropId,
+                                          unitId: selectedUnit.id,
+                                          action: {
+                                            type: "ir_learn_start",
+                                            buttonName: dev.offButtonId,
+                                            category: typeMeta?.category || "other",
+                                            label: `${dev.name} Kapa`,
+                                            customDeviceId: dev.id,
+                                            customSlot: "off",
+                                          },
+                                        });
+                                      }
+                                    )
+                                  }
+                                  className={`flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition ${
+                                    learningOff
+                                      ? "bg-[#C1622F] text-white animate-pulse"
+                                      : hasOff
+                                        ? "bg-[#EAF3DE] text-[#3B6D11] border border-[#C0DD97]"
+                                        : "bg-[#2C2C1A] text-white"
+                                  }`}
+                                >
+                                  <Radio className="h-3.5 w-3.5 shrink-0" />
+                                  <span>
+                                    {learningOff
+                                      ? "Dinleniyor… Tuşa Basın"
+                                      : hasOff
+                                        ? "Kapa Yeniden Kaydet"
+                                        : "Kapa Sinyali Kaydet"}
+                                  </span>
+                                </button>
+                                {hasOff && (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void runAction(`${dev.name} Kapa testi gönderildi.`, async () => {
+                                        await callFn("sendManagerCommand", {
+                                          propertyId: selectedPropId,
+                                          unitId: selectedUnit.id,
+                                          action: {
+                                            type: "ir_send_learned",
+                                            buttonName: dev.offButtonId,
+                                          },
+                                        });
+                                      })
+                                    }
+                                    className="comus-btn-ghost min-h-[44px] shrink-0 px-3 text-xs"
+                                  >
+                                    Test
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 </div>

@@ -7,6 +7,7 @@ import { httpsCallable } from "firebase/functions";
 import {
   AlertTriangle,
   ArrowLeft,
+  Blinds,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -24,8 +25,10 @@ import {
   Plus,
   Power,
   RefreshCw,
+  Sliders,
   Snowflake,
   Sparkles,
+  Sun,
   Thermometer,
   Tv,
   Tv2,
@@ -49,8 +52,62 @@ interface GuestRemoteTabProps {
 
 type HvacMode = "off" | "cool" | "heat" | "auto" | "dry" | "fan";
 type HvacFanSpeed = "auto" | "min" | "low" | "medium" | "high" | "max";
-type RemoteView = "tv" | "ac";
+type RemoteView = "tv" | "ac" | "devices";
 type TimerMinutes = 0 | 15 | 30 | 45 | 60 | 90;
+type CustomDeviceType =
+  | "tv"
+  | "ac"
+  | "fan"
+  | "fireplace"
+  | "shutter"
+  | "awning"
+  | "other";
+
+interface CustomIrDevice {
+  id: string;
+  type: CustomDeviceType;
+  name: string;
+  onButtonId: string;
+  offButtonId: string;
+  hasOnSignal: boolean;
+  hasOffSignal: boolean;
+  lastPowerState?: boolean | null;
+}
+
+const CUSTOM_TYPE_LABELS: Record<CustomDeviceType, { tr: string; en: string }> = {
+  tv: { tr: "TV", en: "TV" },
+  ac: { tr: "Klima", en: "AC" },
+  fan: { tr: "Vantilatör", en: "Fan" },
+  fireplace: { tr: "Şömine", en: "Fireplace" },
+  shutter: { tr: "Panjur", en: "Shutter" },
+  awning: { tr: "Gölgelik", en: "Awning" },
+  other: { tr: "Cihaz", en: "Device" },
+};
+
+function GuestCustomDeviceIcon({
+  type,
+  className = "h-5 w-5",
+}: {
+  type: CustomDeviceType;
+  className?: string;
+}) {
+  switch (type) {
+    case "tv":
+      return <Tv className={className} />;
+    case "ac":
+      return <Snowflake className={className} />;
+    case "fan":
+      return <Fan className={className} />;
+    case "fireplace":
+      return <Flame className={className} />;
+    case "shutter":
+      return <Blinds className={className} />;
+    case "awning":
+      return <Sun className={className} />;
+    default:
+      return <Power className={className} />;
+  }
+}
 
 const TIMER_OPTIONS: TimerMinutes[] = [0, 15, 30, 45, 60, 90];
 
@@ -75,6 +132,7 @@ interface GuestUnitDoc {
     power?: boolean;
     learnedButtons?: string[];
   };
+  customDevices?: CustomIrDevice[];
   autonomy: {
     doorOpenAutoOffEnabled: boolean;
     doorOpenDelaySec: number;
@@ -486,10 +544,33 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
     };
   }, [showWeather, weatherCity, weatherLat, weatherLon, phase.kind]);
 
+  const learnedIdSet = useMemo(
+    () => new Set(learnedButtons.map((b) => b.id)),
+    [learnedButtons]
+  );
+
+  const readyCustomDevices = useMemo(
+    () =>
+      (unit?.customDevices || []).filter(
+        (d) =>
+          d.hasOnSignal ||
+          d.hasOffSignal ||
+          learnedIdSet.has(d.onButtonId) ||
+          learnedIdSet.has(d.offButtonId)
+      ),
+    [unit?.customDevices, learnedIdSet]
+  );
+  const enableDevicesTab = readyCustomDevices.length > 0;
+
   useEffect(() => {
-    if (view === "tv" && !enableTvTab && enableAcTab) setView("ac");
-    else if (view === "ac" && !enableAcTab && enableTvTab) setView("tv");
-  }, [view, enableTvTab, enableAcTab]);
+    if (view === "devices" && !enableDevicesTab) {
+      setView(enableTvTab ? "tv" : "ac");
+    } else if (view === "tv" && !enableTvTab && enableAcTab) {
+      setView("ac");
+    } else if (view === "ac" && !enableAcTab && enableTvTab) {
+      setView("tv");
+    }
+  }, [view, enableTvTab, enableAcTab, enableDevicesTab]);
 
   const sendCommand = useCallback(
     async (payload: Record<string, unknown>, feedbackText?: string) => {
@@ -644,41 +725,63 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
             "linear-gradient(165deg, rgba(251, 248, 241, 0.94) 0%, rgba(244, 238, 226, 0.92) 55%, rgba(238, 230, 214, 0.94) 100%)",
         }}
       >
-        {/* Top Segmented Switcher: TV | Klima (2 Clean Pills Only) */}
-        {enableTvTab && enableAcTab && (
+        {/* Top Segmented Switcher: TV | Klima (| Cihazlar when defined) */}
+        {((enableTvTab ? 1 : 0) + (enableAcTab ? 1 : 0) + (enableDevicesTab ? 1 : 0)) > 1 && (
           <div
             role="tablist"
             aria-label="Kumanda seçimi"
-            className="grid grid-cols-2 gap-1.5 rounded-full bg-[#E7E0D2]/90 p-1 shadow-[inset_0_2px_5px_rgba(68,54,32,0.12),0_1px_0_rgba(255,255,255,0.8)] shrink-0"
+            className={`grid gap-1.5 rounded-full bg-[#E7E0D2]/90 p-1 shadow-[inset_0_2px_5px_rgba(68,54,32,0.12),0_1px_0_rgba(255,255,255,0.8)] shrink-0 ${
+              enableDevicesTab && enableTvTab && enableAcTab ? "grid-cols-3" : "grid-cols-2"
+            }`}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "tv"}
-              onClick={() => setView("tv")}
-              className={`flex h-[42px] items-center justify-center gap-2 rounded-full text-[13px] font-semibold tracking-wide transition-all cursor-pointer ${
-                view === "tv"
-                  ? "bg-[#1F4A2E] text-[#FAF8F3] shadow-[0_6px_14px_rgba(31,74,46,0.28)]"
-                  : "text-[#5A5042] hover:text-[#1F1E1A]"
-              }`}
-            >
-              <Tv className="h-4 w-4" />
-              <span translate="no" className="notranslate">TV</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "ac"}
-              onClick={() => setView("ac")}
-              className={`flex h-[42px] items-center justify-center gap-2 rounded-full text-[13px] font-semibold tracking-wide transition-all cursor-pointer ${
-                view === "ac"
-                  ? "bg-[#1F4A2E] text-[#FAF8F3] shadow-[0_6px_14px_rgba(31,74,46,0.28)]"
-                  : "text-[#5A5042] hover:text-[#1F1E1A]"
-              }`}
-            >
-              <Snowflake className="h-4 w-4" />
-              <span>{isTr ? "Klima" : "AC"}</span>
-            </button>
+            {enableTvTab && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "tv"}
+                onClick={() => setView("tv")}
+                className={`flex h-[42px] items-center justify-center gap-1.5 rounded-full text-[12.5px] font-semibold tracking-wide transition-all cursor-pointer ${
+                  view === "tv"
+                    ? "bg-[#1F4A2E] text-[#FAF8F3] shadow-[0_6px_14px_rgba(31,74,46,0.28)]"
+                    : "text-[#5A5042] hover:text-[#1F1E1A]"
+                }`}
+              >
+                <Tv className="h-4 w-4 shrink-0" />
+                <span translate="no" className="notranslate">TV</span>
+              </button>
+            )}
+            {enableAcTab && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "ac"}
+                onClick={() => setView("ac")}
+                className={`flex h-[42px] items-center justify-center gap-1.5 rounded-full text-[12.5px] font-semibold tracking-wide transition-all cursor-pointer ${
+                  view === "ac"
+                    ? "bg-[#1F4A2E] text-[#FAF8F3] shadow-[0_6px_14px_rgba(31,74,46,0.28)]"
+                    : "text-[#5A5042] hover:text-[#1F1E1A]"
+                }`}
+              >
+                <Snowflake className="h-4 w-4 shrink-0" />
+                <span>{isTr ? "Klima" : "AC"}</span>
+              </button>
+            )}
+            {enableDevicesTab && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "devices"}
+                onClick={() => setView("devices")}
+                className={`flex h-[42px] items-center justify-center gap-1.5 rounded-full text-[12.5px] font-semibold tracking-wide transition-all cursor-pointer ${
+                  view === "devices"
+                    ? "bg-[#1F4A2E] text-[#FAF8F3] shadow-[0_6px_14px_rgba(31,74,46,0.28)]"
+                    : "text-[#5A5042] hover:text-[#1F1E1A]"
+                }`}
+              >
+                <Sliders className="h-4 w-4 shrink-0" />
+                <span className="truncate">{isTr ? "Cihazlar" : "Devices"}</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -1213,6 +1316,115 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
                 }}
               />
             </div>
+          </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* VIEW 3: ÖZEL IR CİHAZLAR (Vantilatör, Şömine, Panjur, Gölgelik…) */}
+        {/* ================================================================ */}
+        {view === "devices" && (
+          <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto pt-3 min-h-0">
+            {readyCustomDevices.map((dev) => {
+              const hasOn = Boolean(dev.hasOnSignal || learnedIdSet.has(dev.onButtonId));
+              const hasOff = Boolean(dev.hasOffSignal || learnedIdSet.has(dev.offButtonId));
+              const typeLabel = CUSTOM_TYPE_LABELS[dev.type]
+                ? isTr
+                  ? CUSTOM_TYPE_LABELS[dev.type].tr
+                  : CUSTOM_TYPE_LABELS[dev.type].en
+                : isTr
+                  ? "Cihaz"
+                  : "Device";
+
+              return (
+                <div
+                  key={dev.id}
+                  className="rounded-[22px] border border-white/80 bg-[#FAF7F0]/95 p-3.5 shadow-[0_6px_16px_rgba(68,54,32,0.08)] space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#EAF3DE] text-[#1F4A2E]">
+                        <GuestCustomDeviceIcon type={dev.type} className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-[14px] font-semibold text-[#1F1E1A]">
+                          {dev.name}
+                        </div>
+                        <div className="text-[11px] text-[#7A6F5E]">{typeLabel}</div>
+                      </div>
+                    </div>
+                    {typeof dev.lastPowerState === "boolean" && (
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold ${
+                          dev.lastPowerState
+                            ? "bg-[#EAF3DE] text-[#1F4A2E]"
+                            : "bg-[#EFE9DC] text-[#6B6153]"
+                        }`}
+                      >
+                        {dev.lastPowerState
+                          ? isTr
+                            ? "Açık"
+                            : "On"
+                          : isTr
+                            ? "Kapalı"
+                            : "Off"}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      disabled={!hasOn}
+                      onClick={() => {
+                        setUnit((prev) =>
+                          prev?.customDevices
+                            ? {
+                                ...prev,
+                                customDevices: prev.customDevices.map((c) =>
+                                  c.id === dev.id ? { ...c, lastPowerState: true } : c
+                                ),
+                              }
+                            : prev
+                        );
+                        void sendCommand(
+                          { target: "tv", buttonName: dev.onButtonId },
+                          `${dev.name} · ${isTr ? "Aç" : "On"}`
+                        );
+                      }}
+                      className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-full bg-gradient-to-b from-[#295E3B] to-[#1A3F27] text-xs font-semibold tracking-wide text-[#FAF8F3] shadow-[0_6px_14px_rgba(26,63,39,0.25)] active:scale-95 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Power className="h-4 w-4" />
+                      <span>{isTr ? "Aç" : "Turn On"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!hasOff}
+                      onClick={() => {
+                        setUnit((prev) =>
+                          prev?.customDevices
+                            ? {
+                                ...prev,
+                                customDevices: prev.customDevices.map((c) =>
+                                  c.id === dev.id ? { ...c, lastPowerState: false } : c
+                                ),
+                              }
+                            : prev
+                        );
+                        void sendCommand(
+                          { target: "tv", buttonName: dev.offButtonId },
+                          `${dev.name} · ${isTr ? "Kapa" : "Off"}`
+                        );
+                      }}
+                      className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-full border border-[#D4CBB8] bg-[#EFE9DC] text-xs font-semibold tracking-wide text-[#2A2620] shadow-[0_4px_10px_rgba(68,54,32,0.08)] active:scale-95 disabled:opacity-40 cursor-pointer"
+                    >
+                      <Power className="h-4 w-4 text-[#9E2A2B]" />
+                      <span>{isTr ? "Kapa" : "Turn Off"}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
