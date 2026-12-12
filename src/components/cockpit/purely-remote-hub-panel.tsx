@@ -561,10 +561,11 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
 
   const [scName, setScName] = useState("");
   const [scTrigger, setScTrigger] = useState<RemoteScenario["triggerType"]>("door_open");
-  const [scThreshold, setScThreshold] = useState(120);
+  const [scThresholdText, setScThresholdText] = useState("20");
   const [scSensorMac, setScSensorMac] = useState("");
   const [scAction, setScAction] = useState<RemoteScenario["actionType"]>("ac_off");
-  const [scActionTemp, setScActionTemp] = useState(23);
+  const [scActionTempText, setScActionTempText] = useState("23");
+  const [scActionMode, setScActionMode] = useState<"cool" | "heat" | "auto">("heat");
   const [scActionCustomDeviceId, setScActionCustomDeviceId] = useState("");
 
   const [hubMacInput, setHubMacInput] = useState("9C:CC:01:61:56:C4");
@@ -1820,14 +1821,35 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <input
                         type="text"
-                        placeholder="Senaryo adı (ör. Balkon açılınca klimayı kapat)"
+                        placeholder="Senaryo adı (isteğe bağlı — boş bırakırsanız otomatik yazılır)"
                         value={scName}
                         onChange={(e) => setScName(e.target.value)}
                         className="comus-input min-h-[44px] sm:col-span-2"
                       />
                       <select
                         value={scTrigger}
-                        onChange={(e) => setScTrigger(e.target.value as RemoteScenario["triggerType"])}
+                        onChange={(e) => {
+                          const nextTrigger = e.target.value as RemoteScenario["triggerType"];
+                          setScTrigger(nextTrigger);
+                          if (nextTrigger === "temp_below") {
+                            setScThresholdText("20");
+                            setScActionMode("heat");
+                            if (scAction === "ac_off") setScAction("ac_set");
+                            setScActionTempText(
+                              String(Math.min(Math.max(24, editHvac.minTempC), editHvac.maxTempC))
+                            );
+                          } else if (nextTrigger === "temp_above") {
+                            setScThresholdText("26");
+                            setScActionMode("cool");
+                            setScActionTempText(
+                              String(Math.min(Math.max(22, editHvac.minTempC), editHvac.maxTempC))
+                            );
+                          } else if (nextTrigger === "humidity_above") {
+                            setScThresholdText("70");
+                          } else if (nextTrigger === "unoccupied_timeout") {
+                            setScThresholdText("45");
+                          }
+                        }}
                         className="comus-input min-h-[44px]"
                       >
                         <option value="door_open">Kapı / Pencere Açılırsa</option>
@@ -1840,12 +1862,25 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         <option value="unoccupied_timeout">Boş Oda Süresi Dolunca (dk)</option>
                       </select>
                       {["temp_above", "temp_below", "humidity_above", "unoccupied_timeout"].includes(scTrigger) ? (
-                        <input
-                          type="number"
-                          value={scThreshold}
-                          onChange={(e) => setScThreshold(Number(e.target.value))}
-                          className="comus-input min-h-[44px]"
-                        />
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[10.5px] font-semibold text-[#6B6B55]">
+                            {scTrigger === "temp_below"
+                              ? "Eşik Sıcaklık (°C altı)"
+                              : scTrigger === "temp_above"
+                                ? "Eşik Sıcaklık (°C üstü)"
+                                : scTrigger === "humidity_above"
+                                  ? "Eşik Nem (%)"
+                                  : "Süre (dakika)"}
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={scThresholdText}
+                            onChange={(e) => setScThresholdText(e.target.value)}
+                            placeholder={scTrigger === "temp_below" ? "20" : "26"}
+                            className="comus-input min-h-[44px]"
+                          />
+                        </div>
                       ) : bleSensors.length > 0 ? (
                         <select
                           value={scSensorMac}
@@ -1874,6 +1909,9 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         onChange={(e) => {
                           const next = e.target.value as RemoteScenario["actionType"];
                           setScAction(next);
+                          if (next === "ac_set") {
+                            setScActionMode(scTrigger === "temp_below" ? "heat" : "cool");
+                          }
                           if (
                             (next === "custom_device_on" || next === "custom_device_off") &&
                             !scActionCustomDeviceId &&
@@ -1892,14 +1930,37 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         <option value="notify_manager">Yöneticiye Bildirim Gönder</option>
                       </select>
                       {scAction === "ac_set" && (
-                        <input
-                          type="number"
-                          min={editHvac.minTempC}
-                          max={editHvac.maxTempC}
-                          value={scActionTemp}
-                          onChange={(e) => setScActionTemp(Number(e.target.value))}
-                          className="comus-input min-h-[44px]"
-                        />
+                        <>
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[10.5px] font-semibold text-[#6B6B55]">
+                              Klima Modu
+                            </label>
+                            <select
+                              value={scActionMode}
+                              onChange={(e) =>
+                                setScActionMode(e.target.value as "cool" | "heat" | "auto")
+                              }
+                              className="comus-input min-h-[44px]"
+                            >
+                              <option value="heat">Isıtma (Heat)</option>
+                              <option value="cool">Soğutma (Cool)</option>
+                              <option value="auto">Otomatik (Auto)</option>
+                            </select>
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[10.5px] font-semibold text-[#6B6B55]">
+                              Hedef Derece ({editHvac.minTempC}–{editHvac.maxTempC}°C)
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={scActionTempText}
+                              onChange={(e) => setScActionTempText(e.target.value)}
+                              placeholder="24"
+                              className="comus-input min-h-[44px]"
+                            />
+                          </div>
+                        </>
                       )}
                       {(scAction === "custom_device_on" || scAction === "custom_device_off") && (
                         <select
@@ -1920,35 +1981,83 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                       type="button"
                       disabled={
                         busy ||
-                        !scName.trim() ||
                         ((scAction === "custom_device_on" || scAction === "custom_device_off") &&
                           !scActionCustomDeviceId)
                       }
-                      onClick={() =>
+                      onClick={() => {
+                        const needsThreshold = [
+                          "temp_above",
+                          "temp_below",
+                          "humidity_above",
+                          "unoccupied_timeout",
+                        ].includes(scTrigger);
+                        const parsedThreshold = needsThreshold
+                          ? Number(scThresholdText.replace(",", "."))
+                          : 0;
+                        if (needsThreshold && !Number.isFinite(parsedThreshold)) {
+                          toast.error("Geçerli bir eşik değeri girin (örn. 20).");
+                          return;
+                        }
+                        const parsedActionTemp =
+                          scAction === "ac_set"
+                            ? Math.min(
+                                Math.max(Math.round(Number(scActionTempText.replace(",", "."))), 16),
+                                30
+                              )
+                            : null;
+                        if (scAction === "ac_set" && !Number.isFinite(parsedActionTemp)) {
+                          toast.error("Hedef klima derecesini 16–30°C arasında girin.");
+                          return;
+                        }
+                        const modeTr =
+                          scActionMode === "heat"
+                            ? "Isıtma"
+                            : scActionMode === "cool"
+                              ? "Soğutma"
+                              : "Otomatik";
+                        const autoName =
+                          scTrigger === "temp_below"
+                            ? `Sıcaklık ${parsedThreshold}°C altı → ${
+                                scAction === "ac_set"
+                                  ? `Klima ${modeTr} ${parsedActionTemp}°C`
+                                  : "Aksiyon"
+                              }`
+                            : scTrigger === "temp_above"
+                              ? `Sıcaklık ${parsedThreshold}°C üstü → ${
+                                  scAction === "ac_set"
+                                    ? `Klima ${modeTr} ${parsedActionTemp}°C`
+                                    : "Aksiyon"
+                                }`
+                              : scTrigger === "door_open"
+                                ? "Kapı/Pencere Açık Senaryosu"
+                                : scTrigger === "light_dark"
+                                  ? "Karanlık Ortam Senaryosu"
+                                  : "Otonom Senaryo";
+                        const finalName = scName.trim() || autoName;
                         void runAction("Senaryo kaydedildi.", async () => {
                           await callFn("upsertUnitScenario", {
                             propertyId: selectedPropId,
                             unitId: selectedUnit.id,
-                            name: scName.trim(),
+                            name: finalName,
                             enabled: true,
                             triggerType: scTrigger,
-                            thresholdValue: scThreshold,
+                            thresholdValue: parsedThreshold,
                             sensorMac:
                               ["door_open", "door_closed", "light_dark", "light_bright"].includes(scTrigger) &&
                               scSensorMac
                                 ? scSensorMac
                                 : null,
                             actionType: scAction,
-                            actionTempC: scAction === "ac_set" ? scActionTemp : null,
-                            actionMode: scAction === "ac_set" ? "cool" : null,
+                            actionTempC: parsedActionTemp,
+                            actionMode: scAction === "ac_set" ? scActionMode : null,
                             actionCustomDeviceId:
                               scAction === "custom_device_on" || scAction === "custom_device_off"
                                 ? scActionCustomDeviceId
                                 : null,
                           });
                           setScName("");
-                        })
-                      }
+                        });
+                      }}
                       className="comus-btn-primary min-h-[44px]"
                     >
                       Senaryoyu Kaydet
@@ -1956,40 +2065,78 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                   </div>
 
                   <div className="space-y-2">
-                    {scenarios.map((sc) => (
-                      <div
-                        key={sc.id}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-[#C8C4B0]/70 bg-[#FFFCFA] p-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-medium">{sc.name}</div>
-                          <div className="text-xs text-[#6B6B55]">
-                            {sc.triggerType}
-                            {sc.sensorMac
-                              ? ` · ${bleSensors.find((b) => b.id === sc.sensorMac)?.name || sc.sensorMac}`
-                              : ""}
-                            {" → "}
-                            {sc.actionType}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-label="Senaryoyu sil"
-                          onClick={() =>
-                            void runAction("Senaryo silindi.", async () => {
-                              await callFn("deleteUnitScenario", {
-                                propertyId: selectedPropId,
-                                unitId: selectedUnit.id,
-                                scenarioId: sc.id,
-                              });
-                            })
-                          }
-                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
+                    {scenarios.map((sc) => {
+                      const trigLabel =
+                        sc.triggerType === "temp_below"
+                          ? `Sıcaklık ≤ ${sc.thresholdValue}°C`
+                          : sc.triggerType === "temp_above"
+                            ? `Sıcaklık ≥ ${sc.thresholdValue}°C`
+                            : sc.triggerType === "humidity_above"
+                              ? `Nem ≥ %${sc.thresholdValue}`
+                              : sc.triggerType === "door_open"
+                                ? "Kapı/Pencere Açık"
+                                : sc.triggerType === "door_closed"
+                                  ? "Kapı/Pencere Kapalı"
+                                  : sc.triggerType === "light_dark"
+                                    ? "Ortam Karanlık"
+                                    : sc.triggerType === "light_bright"
+                                      ? "Ortam Aydınlık"
+                                      : sc.triggerType;
+                      const actLabel =
+                        sc.actionType === "ac_set"
+                          ? `Klima ${
+                              sc.actionMode === "heat"
+                                ? "Isıtma"
+                                : sc.actionMode === "auto"
+                                  ? "Otomatik"
+                                  : "Soğutma"
+                            } · ${sc.actionTempC ?? 23}°C`
+                          : sc.actionType === "ac_off"
+                            ? "Klimayı Kapat"
+                            : sc.actionType === "tv_off"
+                              ? "TV'yi Kapat"
+                              : sc.actionType === "custom_device_on"
+                                ? "Özel Cihazı Aç"
+                                : sc.actionType === "custom_device_off"
+                                  ? "Özel Cihazı Kapa"
+                                  : sc.actionType === "notify_manager"
+                                    ? "Yöneticiye Bildirim"
+                                    : sc.actionType;
+                      return (
+                        <div
+                          key={sc.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-[#C8C4B0]/70 bg-[#FFFCFA] p-3"
                         >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ))}
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-medium">{sc.name}</div>
+                            <div className="text-xs text-[#6B6B55]">
+                              {trigLabel}
+                              {sc.sensorMac
+                                ? ` · ${bleSensors.find((b) => b.id === sc.sensorMac)?.name || sc.sensorMac}`
+                                : ""}
+                              {" → "}
+                              {actLabel}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label="Senaryoyu sil"
+                            onClick={() =>
+                              void runAction("Senaryo silindi.", async () => {
+                                await callFn("deleteUnitScenario", {
+                                  propertyId: selectedPropId,
+                                  unitId: selectedUnit.id,
+                                  scenarioId: sc.id,
+                                });
+                              })
+                            }
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   {/* BLE Multi-Sensor Section (BTHome v2 1-Click + Xiaomi BLE · Balkon/Pencere + Hane Giriş Kapısı) */}
