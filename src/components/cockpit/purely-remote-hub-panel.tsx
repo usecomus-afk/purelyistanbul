@@ -2093,56 +2093,85 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
 
                   <div className="space-y-2">
                     {scenarios.map((sc) => {
+                      const sensorNameLabel = sc.sensorMac
+                        ? bleSensors.find((b) => b.id === sc.sensorMac)?.name || sc.sensorMac
+                        : null;
+                      const customDevName = sc.actionCustomDeviceId
+                        ? (selectedUnit.customDevices || []).find(
+                            (d) => d.id === sc.actionCustomDeviceId
+                          )?.name || "Özel Cihaz"
+                        : "Özel Cihaz";
                       const trigLabel =
                         sc.triggerType === "temp_below"
-                          ? `Sıcaklık ≤ ${sc.thresholdValue}°C`
+                          ? `Ortam sıcaklığı ${sc.thresholdValue}°C altına düşerse`
                           : sc.triggerType === "temp_above"
-                            ? `Sıcaklık ≥ ${sc.thresholdValue}°C`
+                            ? `Ortam sıcaklığı ${sc.thresholdValue}°C üzerine çıkarsa`
                             : sc.triggerType === "humidity_above"
-                              ? `Nem ≥ %${sc.thresholdValue}`
-                              : sc.triggerType === "door_open"
-                                ? "Kapı/Pencere Açık"
-                                : sc.triggerType === "door_closed"
-                                  ? "Kapı/Pencere Kapalı"
-                                  : sc.triggerType === "light_dark"
-                                    ? "Ortam Karanlık"
-                                    : sc.triggerType === "light_bright"
-                                      ? "Ortam Aydınlık"
-                                      : sc.triggerType;
+                              ? `Ortam nemi %${sc.thresholdValue} üzerine çıkarsa`
+                              : sc.triggerType === "unoccupied_timeout"
+                                ? `Oda ${sc.thresholdValue} dk boş kalırsa`
+                                : sc.triggerType === "door_open"
+                                  ? `${sensorNameLabel || "Kapı / Pencere"} açılırsa`
+                                  : sc.triggerType === "door_closed"
+                                    ? `${sensorNameLabel || "Kapı / Pencere"} kapanırsa`
+                                    : sc.triggerType === "light_dark"
+                                      ? `${sensorNameLabel ? `${sensorNameLabel}: ` : ""}Ortam karanlık olursa`
+                                      : sc.triggerType === "light_bright"
+                                        ? `${sensorNameLabel ? `${sensorNameLabel}: ` : ""}Ortam aydınlık olursa`
+                                        : sc.triggerType;
                       const actLabel =
                         sc.actionType === "ac_set"
-                          ? `Klima ${
+                          ? `Klimayı ${
                               sc.actionMode === "heat"
                                 ? "Isıtma"
                                 : sc.actionMode === "auto"
                                   ? "Otomatik"
                                   : "Soğutma"
-                            } · ${sc.actionTempC ?? 23}°C`
+                            } modunda ${sc.actionTempC ?? 23}°C'ye ayarla`
                           : sc.actionType === "ac_off"
-                            ? "Klimayı Kapat"
+                            ? "Klimayı Kapat (3x garantili IR)"
                             : sc.actionType === "tv_off"
                               ? "TV'yi Kapat"
                               : sc.actionType === "custom_device_on"
-                                ? "Özel Cihazı Aç"
+                                ? `${customDevName} → Aç`
                                 : sc.actionType === "custom_device_off"
-                                  ? "Özel Cihazı Kapa"
+                                  ? `${customDevName} → Kapa`
                                   : sc.actionType === "notify_manager"
-                                    ? "Yöneticiye Bildirim"
+                                    ? "Yöneticiye Bildirim Gönder"
                                     : sc.actionType;
                       return (
                         <div
                           key={sc.id}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-[#C8C4B0]/70 bg-[#FFFCFA] p-3"
+                          className="flex items-start justify-between gap-2 rounded-xl border border-[#C8C4B0]/80 bg-[#FFFCFA] p-3"
                         >
-                          <div className="min-w-0">
-                            <div className="truncate text-sm font-medium">{sc.name}</div>
-                            <div className="text-xs text-[#6B6B55]">
-                              {trigLabel}
-                              {sc.sensorMac
-                                ? ` · ${bleSensors.find((b) => b.id === sc.sensorMac)?.name || sc.sensorMac}`
-                                : ""}
-                              {" → "}
-                              {actLabel}
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold text-[#2C2C1A]">
+                                {sc.name}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  sc.enabled
+                                    ? "bg-[#EAF3DE] text-[#2E590C]"
+                                    : "bg-[#EFE9DC] text-[#6B6B55]"
+                                }`}
+                              >
+                                {sc.enabled ? "Aktif" : "Pasif"}
+                              </span>
+                            </div>
+                            <div className="flex flex-col gap-1 text-xs">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="shrink-0 rounded bg-[#EDF2FA] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#2C3E66]">
+                                  EĞER
+                                </span>
+                                <span className="font-medium text-[#2C2C1A]">{trigLabel}</span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="shrink-0 rounded bg-[#EAF3DE] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#2E590C]">
+                                  O ZAMAN
+                                </span>
+                                <span className="font-medium text-[#2E590C]">{actLabel}</span>
+                              </div>
                             </div>
                           </div>
                           <button
@@ -2157,7 +2186,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                 });
                               })
                             }
-                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
+                            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2]"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
