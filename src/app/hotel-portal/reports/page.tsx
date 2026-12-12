@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { PartnerCommissionTracker } from '@/components/hotel/partner-commission-tracker';
+import { RemoteHubEnergyReport } from '@/components/hotel/remote-hub-energy-report';
 
 interface FolioItem {
   id: string;
@@ -309,10 +310,10 @@ export default function HotelReportsPage() {
           </div>
           <h1 className="text-xl sm:text-2xl font-bold font-serif text-zinc-900 dark:text-slate-100 mt-1 flex items-center gap-2">
             <BarChart3 className="w-6 h-6 text-amber-700 shrink-0" />
-            <span>Raporlar, %4 Partner Payı & Misafir Folyo</span>
+            <span>Raporlar</span>
           </h1>
           <p className="text-xs text-zinc-600 mt-0.5">
-            Birim bazlı ücretli talep/sipariş folyosu, online ödemeler, işlem hacimleri ve Comus AI kullanım analizleri.
+            PurelyRemoteHub enerji tasarrufu, birim bazlı ücretli talep/sipariş folyosu, online ödemeler ve Comus AI kullanım analizleri.
           </p>
         </div>
 
@@ -324,6 +325,10 @@ export default function HotelReportsPage() {
 
       {/* ===================================================================== */}
       {/* ===================================================================== */}
+      {/* PURELYREMOTEHUB OTONOM ENERJİ TASARRUFU RAPORU                        */}
+      {/* ===================================================================== */}
+      <RemoteHubEnergyReport />
+
       {/* İSTANBUL SAYFASI İLAN SATIN ALMALARI %4 KONAKLAMA PARTNERİ PAYI       */}
       {/* ===================================================================== */}
       <PartnerCommissionTracker

@@ -99,8 +99,8 @@ export default function HotelPortalDashboard() {
     },
     {
       id: 'reports',
-      title: 'Raporlar & %4 Partner Payı',
-      desc: 'İstanbul sayfası %4 konaklama partneri payı takibi, misafir folyo ve Comus AI analizleri',
+      title: 'Raporlar',
+      desc: 'PurelyRemoteHub enerji tasarrufu, partner payı, misafir folyo ve Comus AI analizleri',
       href: '/hotel-portal/reports',
     }
   ];

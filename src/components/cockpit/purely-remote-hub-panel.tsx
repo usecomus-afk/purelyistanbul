@@ -212,7 +212,7 @@ interface RemoteUnit {
     lastClosedAt?: Timestamp | null;
     openCount: number;
   };
-  lightSummary?: { state: "bright" | "dark" };
+  lightSummary?: { state: "bright" | "dark"; updatedAt?: Timestamp | null };
   guestAccess?: {
     active: boolean;
     stayId: string | null;
@@ -282,6 +282,7 @@ interface RemoteBleSensor {
   battery?: number | null;
   rssi?: number | null;
   lastSeen?: Timestamp | null;
+  lightUpdatedAt?: Timestamp | null;
   lastDoorChangeAt?: Timestamp | null;
 }
 
@@ -583,6 +584,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [sensorBindkey, setSensorBindkey] = useState("");
   const [sensorRole, setSensorRole] = useState<BleSensorRole>("balcony_window");
   const [sensorName, setSensorName] = useState("Balkon Kapısı");
+  const [showOtherBleDevices, setShowOtherBleDevices] = useState(false);
 
   const [guestName, setGuestName] = useState("");
   const [reservationCode, setReservationCode] = useState("");
@@ -1333,7 +1335,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                           <Sun className="h-3.5 w-3.5" />
                         )}
                         {unitLight === "dark"
-                          ? "Karanlık"
+                          ? "Loş / Karanlık"
                           : unitLight === "bright"
                             ? "Aydınlık"
                             : "Işık —"}
@@ -1547,20 +1549,45 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                   <div className="comus-hairline-cell !p-3">
                     <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Ortam Işığı</div>
                     {(() => {
+                      const lightSensor = bleSensors.find((s) => s.light) ?? bleSensors[0] ?? null;
                       const st =
                         selectedUnit.lightSummary?.state ??
-                        bleSensors.find((s) => s.light)?.light ??
+                        lightSensor?.light ??
                         null;
+                      const lux =
+                        typeof lightSensor?.illuminanceLux === "number"
+                          ? lightSensor.illuminanceLux
+                          : null;
+                      const updatedAtLabel = formatShortTime(
+                        lightSensor?.lightUpdatedAt ?? selectedUnit.lightSummary?.updatedAt
+                      );
+                      const label =
+                        lux !== null
+                          ? lux <= 12
+                            ? `Karanlık (${lux} lx)`
+                            : lux < 50
+                              ? `Loş (${lux} lx)`
+                              : `Aydınlık (${lux} lx)`
+                          : st === "dark"
+                            ? "Loş / Karanlık"
+                            : st === "bright"
+                              ? "Aydınlık"
+                              : "Bekleniyor";
                       return (
-                        <div className="mt-1 flex items-center gap-1 text-sm font-semibold text-[#2C2C1A]">
-                          {st === "dark" ? (
-                            <Moon className="h-4 w-4 text-[#3B4A6B]" />
-                          ) : (
-                            <Sun className="h-4 w-4 text-[#9C6B14]" />
+                        <div className="mt-1 space-y-0.5">
+                          <div className="flex items-center gap-1 text-sm font-semibold text-[#2C2C1A]">
+                            {st === "dark" ? (
+                              <Moon className="h-4 w-4 shrink-0 text-[#3B4A6B]" />
+                            ) : (
+                              <Sun className="h-4 w-4 shrink-0 text-[#9C6B14]" />
+                            )}
+                            <span className="truncate">{label}</span>
+                          </div>
+                          {updatedAtLabel && (
+                            <div className="text-[10px] text-[#6B6B55]">
+                              Son okuma {updatedAtLabel}
+                            </div>
                           )}
-                          <span>
-                            {st === "dark" ? "Karanlık" : st === "bright" ? "Aydınlık" : "—"}
-                          </span>
                         </div>
                       );
                     })()}
@@ -2173,82 +2200,129 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                       </div>
                     )}
 
-                    {liveHubDoc?.nearbyBleSensors && liveHubDoc.nearbyBleSensors.length > 0 && (
-                      <div className="space-y-2 rounded-lg border border-[#C0DD97] bg-[#EAF3DE]/60 p-2.5">
-                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
-                          Hub&apos;ın Yakınında Algılanan BLE Cihazları (BTHome sensörleri 1 tıkla ekleyin)
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {liveHubDoc.nearbyBleSensors.map((b) => {
-                            const alreadyPaired = bleSensors.some((s) => s.id === b.mac);
-                            const isBthome = b.protocol === "bthome" || b.requiresBindkey === false;
-                            return (
-                              <div
-                                key={b.mac}
-                                className={`inline-flex min-h-[44px] flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
-                                  alreadyPaired
-                                    ? "border-[#3B6D11] bg-[#EAF3DE] text-[#3B6D11]"
-                                    : "border-[#C0DD97] bg-white text-[#2C2C1A]"
-                                }`}
+                    {liveHubDoc?.nearbyBleSensors && liveHubDoc.nearbyBleSensors.length > 0 && (() => {
+                      const pairedNearby = liveHubDoc.nearbyBleSensors.filter((b) =>
+                        bleSensors.some((s) => s.id === b.mac)
+                      );
+                      const otherNearby = liveHubDoc.nearbyBleSensors.filter(
+                        (b) => !bleSensors.some((s) => s.id === b.mac)
+                      );
+                      return (
+                        <div className="space-y-2 rounded-lg border border-[#C0DD97] bg-[#EAF3DE]/60 p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
+                              {pairedNearby.length > 0
+                                ? `Hub ile Eşli BLE Cihazı (${pairedNearby.length})`
+                                : "Yakındaki BLE Cihazları"}
+                            </div>
+                            {otherNearby.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setShowOtherBleDevices((v) => !v)}
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#3B6D11]/35 bg-white px-2.5 text-[11px] font-semibold text-[#2E590C] hover:bg-[#EAF3DE] transition"
                               >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSensorMac(b.mac);
-                                    if (isBthome) setSensorProtocol("bthome");
-                                  }}
-                                  className="inline-flex min-h-[32px] items-center gap-1.5 text-left"
-                                >
-                                  <span className="font-mono">{b.mac}</span>
-                                  {b.name && <span className="text-[#3B6D11]">· {b.name}</span>}
-                                  {isBthome && (
-                                    <span className="rounded bg-[#EAF3DE] px-1.5 py-0.5 text-[10px] font-semibold text-[#2E590C]">
-                                      BTHome · Şifresiz
-                                    </span>
-                                  )}
-                                  {alreadyPaired && (
-                                    <span className="font-semibold text-[#3B6D11]">· Eşli</span>
-                                  )}
-                                  <span className="text-[10px] text-[#6B6B55]">{b.rssi} dBm</span>
-                                </button>
-                                {!alreadyPaired && selectedUnit.hubMac && (
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() =>
-                                      void runAction(
-                                        `${b.name || b.mac} (BTHome v2) 1 tıkla hub'a bağlandı.`,
-                                        async () => {
-                                          const defaultLabel =
-                                            sensorName.trim() ||
-                                            BLE_SENSOR_ROLES.find((r) => r.id === sensorRole)
-                                              ?.defaultName ||
-                                            "Balkon / Pencere";
-                                          await callFn("setXiaomiSensorBindkey", {
-                                            propertyId: selectedPropId,
-                                            unitId: selectedUnit.id,
-                                            sensorMac: b.mac,
-                                            protocol: "bthome",
-                                            bindkey: "",
-                                            sensorName: defaultLabel,
-                                            location: defaultLabel,
-                                            role: sensorRole,
-                                          });
-                                        }
-                                      )
-                                    }
-                                    className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#3B6D11] px-2.5 text-[11px] font-semibold text-white hover:bg-[#2F580D] disabled:opacity-50"
+                                <span>
+                                  {showOtherBleDevices
+                                    ? "Diğer Cihazları Gizle"
+                                    : `Diğer Cihazları Göster (${otherNearby.length})`}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+
+                          {pairedNearby.length > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                              {pairedNearby.map((b) => {
+                                const pairedMeta = bleSensors.find((s) => s.id === b.mac);
+                                return (
+                                  <div
+                                    key={b.mac}
+                                    className="inline-flex min-h-[40px] flex-wrap items-center gap-1.5 rounded-lg border border-[#3B6D11] bg-[#EAF3DE] px-2.5 py-1 text-[11px] font-medium text-[#3B6D11]"
                                   >
-                                    <Plus className="h-3.5 w-3.5" />
-                                    <span>{isBthome ? "1 Tıkla Ekle" : "BTHome Ekle"}</span>
-                                  </button>
-                                )}
+                                    <span className="font-semibold">
+                                      {pairedMeta?.name || b.name || b.mac}
+                                    </span>
+                                    <span className="font-mono text-[10px] opacity-85">{b.mac}</span>
+                                    <span className="font-semibold">· Eşli</span>
+                                    <span className="text-[10px] text-[#2E590C]">{b.rssi} dBm</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {showOtherBleDevices && otherNearby.length > 0 && (
+                            <div className="space-y-1.5 border-t border-[#C0DD97] pt-2">
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                                Diğer Algılanan BLE Cihazları (BTHome sensörleri 1 tıkla ekleyin)
                               </div>
-                            );
-                          })}
+                              <div className="flex flex-wrap gap-2">
+                                {otherNearby.map((b) => {
+                                  const isBthome =
+                                    b.protocol === "bthome" || b.requiresBindkey === false;
+                                  return (
+                                    <div
+                                      key={b.mac}
+                                      className="inline-flex min-h-[44px] flex-wrap items-center gap-1.5 rounded-lg border border-[#C0DD97] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#2C2C1A] transition"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSensorMac(b.mac);
+                                          if (isBthome) setSensorProtocol("bthome");
+                                        }}
+                                        className="inline-flex min-h-[32px] items-center gap-1.5 text-left"
+                                      >
+                                        <span className="font-mono">{b.mac}</span>
+                                        {b.name && <span className="text-[#3B6D11]">· {b.name}</span>}
+                                        {isBthome && (
+                                          <span className="rounded bg-[#EAF3DE] px-1.5 py-0.5 text-[10px] font-semibold text-[#2E590C]">
+                                            BTHome · Şifresiz
+                                          </span>
+                                        )}
+                                        <span className="text-[10px] text-[#6B6B55]">{b.rssi} dBm</span>
+                                      </button>
+                                      {selectedUnit.hubMac && (
+                                        <button
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() =>
+                                            void runAction(
+                                              `${b.name || b.mac} (BTHome v2) 1 tıkla hub'a bağlandı.`,
+                                              async () => {
+                                                const defaultLabel =
+                                                  sensorName.trim() ||
+                                                  BLE_SENSOR_ROLES.find((r) => r.id === sensorRole)
+                                                    ?.defaultName ||
+                                                  "Balkon / Pencere";
+                                                await callFn("setXiaomiSensorBindkey", {
+                                                  propertyId: selectedPropId,
+                                                  unitId: selectedUnit.id,
+                                                  sensorMac: b.mac,
+                                                  protocol: "bthome",
+                                                  bindkey: "",
+                                                  sensorName: defaultLabel,
+                                                  location: defaultLabel,
+                                                  role: sensorRole,
+                                                });
+                                              }
+                                            )
+                                          }
+                                          className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#3B6D11] px-2.5 text-[11px] font-semibold text-white hover:bg-[#2F580D] disabled:opacity-50"
+                                        >
+                                          <Plus className="h-3.5 w-3.5" />
+                                          <span>{isBthome ? "1 Tıkla Ekle" : "BTHome Ekle"}</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Protocol Toggle: BTHome v2 (Zero App / Zero BindKey) vs Xiaomi MiBeacon */}
                     <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#D8D3C1] bg-[#EFEADF] p-1">
@@ -2427,10 +2501,16 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                   </span>
                                   {s.light && (
                                     <span>
-                                      · {s.light === "bright" ? "Aydınlık" : "Karanlık"}
+                                      ·{" "}
                                       {typeof s.illuminanceLux === "number"
-                                        ? ` (${s.illuminanceLux} lx)`
-                                        : ""}
+                                        ? s.illuminanceLux <= 12
+                                          ? `Karanlık (${s.illuminanceLux} lx)`
+                                          : s.illuminanceLux < 50
+                                            ? `Loş (${s.illuminanceLux} lx)`
+                                            : `Aydınlık (${s.illuminanceLux} lx)`
+                                        : s.light === "bright"
+                                          ? "Aydınlık"
+                                          : "Loş / Karanlık"}
                                     </span>
                                   )}
                                   {typeof s.tiltDeg === "number" && s.tiltDeg > 0 && (
