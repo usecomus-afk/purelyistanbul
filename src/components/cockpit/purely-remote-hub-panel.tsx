@@ -3157,8 +3157,8 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
 
               {/* TAB 4: Guest QR Window & Per-Unit PWA Customizer */}
               {detailTab === "pwa_qr" && (
-                <div className="space-y-4">
-                  <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                <div className="min-w-0 max-w-full space-y-4">
+                  <div className="min-w-0 max-w-full space-y-3 overflow-hidden rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
                         Check-In / Check-Out QR Kumanda Erişimi
@@ -3186,8 +3186,13 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                     </div>
 
                     {selectedUnit.guestAccess?.active && selectedUnit.guestAccess.qrUrl && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C0DD97] bg-[#EAF3DE] p-3">
-                        <code className="break-all text-xs">{selectedUnit.guestAccess.qrUrl}</code>
+                      <div className="flex min-w-0 max-w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C0DD97] bg-[#EAF3DE] p-3">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
+                            Aktif Konaklama Kumanda Oturum Linki (Mevcut Oda QR&apos;ına Bağlı)
+                          </div>
+                          <code className="block break-all text-xs">{selectedUnit.guestAccess.qrUrl}</code>
+                        </div>
                         <button
                           type="button"
                           onClick={() => {
@@ -3195,7 +3200,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                             setCopiedUrl(true);
                             setTimeout(() => setCopiedUrl(false), 1800);
                           }}
-                          className="comus-btn-primary min-h-[44px]"
+                          className="comus-btn-primary min-h-[44px] shrink-0"
                         >
                           {copiedUrl ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                           <span>{copiedUrl ? "Kopyalandı" : "Kopyala"}</span>
@@ -3203,33 +3208,43 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                       </div>
                     )}
 
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div className="grid min-w-0 max-w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
                       <input
                         type="text"
                         placeholder="Misafir Adı Soyadı"
                         value={guestName}
                         onChange={(e) => setGuestName(e.target.value)}
-                        className="comus-input min-h-[44px]"
+                        className="comus-input min-h-[44px] w-full min-w-0 max-w-full"
                       />
                       <input
                         type="text"
                         placeholder="Rezervasyon Kodu"
                         value={reservationCode}
                         onChange={(e) => setReservationCode(e.target.value)}
-                        className="comus-input min-h-[44px]"
+                        className="comus-input min-h-[44px] w-full min-w-0 max-w-full"
                       />
-                      <input
-                        type="datetime-local"
-                        value={checkInLocal}
-                        onChange={(e) => setCheckInLocal(e.target.value)}
-                        className="comus-input min-h-[44px]"
-                      />
-                      <input
-                        type="datetime-local"
-                        value={checkOutLocal}
-                        onChange={(e) => setCheckOutLocal(e.target.value)}
-                        className="comus-input min-h-[44px]"
-                      />
+                      <div className="min-w-0 max-w-full space-y-1">
+                        <label className="block text-[10.5px] font-semibold text-[#6B6B55]">
+                          Check-In Tarihi &amp; Saati
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={checkInLocal}
+                          onChange={(e) => setCheckInLocal(e.target.value)}
+                          className="comus-input block min-h-[44px] w-full min-w-0 max-w-full box-border appearance-none text-left [&::-webkit-date-and-time-value]:text-left"
+                        />
+                      </div>
+                      <div className="min-w-0 max-w-full space-y-1">
+                        <label className="block text-[10.5px] font-semibold text-[#6B6B55]">
+                          Check-Out Tarihi &amp; Saati
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={checkOutLocal}
+                          onChange={(e) => setCheckOutLocal(e.target.value)}
+                          className="comus-input block min-h-[44px] w-full min-w-0 max-w-full box-border appearance-none text-left [&::-webkit-date-and-time-value]:text-left"
+                        />
+                      </div>
                     </div>
                     <button
                       type="button"
