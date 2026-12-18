@@ -38,6 +38,7 @@ import {
   Loader2,
   Lock,
   Moon,
+  Pencil,
   Plus,
   Power,
   QrCode,
@@ -65,7 +66,7 @@ import {
 type HvacMode = "off" | "cool" | "heat" | "auto" | "dry" | "fan";
 type HvacFanSpeed = "auto" | "min" | "low" | "medium" | "high" | "max";
 type DetailTab = "autonomy" | "scenarios" | "devices" | "hardware" | "pwa_qr";
-type BleSensorRole = "balcony_window" | "entrance_door" | "other";
+type BleSensorRole = "balcony_window" | "entrance_door" | "vasistas" | "other";
 type BleSensorProtocol = "bthome" | "xiaomi";
 type CustomDeviceType =
   | "tv"
@@ -395,6 +396,12 @@ const BLE_SENSOR_ROLES: { id: BleSensorRole; label: string; badge: string; defau
     defaultName: "Hane Giriş Kapısı",
   },
   {
+    id: "vasistas",
+    label: "Vasistas / Eğimli Pencere (İvme / Eğim Açısı)",
+    badge: "Vasistas",
+    defaultName: "Vasistas Pencere",
+  },
+  {
     id: "other",
     label: "Diğer Kapı / Alan",
     badge: "Diğer Sensör",
@@ -587,6 +594,9 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [sensorRole, setSensorRole] = useState<BleSensorRole>("balcony_window");
   const [sensorName, setSensorName] = useState("Balkon Kapısı");
   const [showOtherBleDevices, setShowOtherBleDevices] = useState(false);
+  const [editingSensorId, setEditingSensorId] = useState<string | null>(null);
+  const [editingSensorName, setEditingSensorName] = useState("");
+  const [editingSensorRole, setEditingSensorRole] = useState<BleSensorRole>("balcony_window");
 
   const [guestName, setGuestName] = useState("");
   const [reservationCode, setReservationCode] = useState("");
@@ -1307,6 +1317,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                           role: (s.role || "balcony_window") as BleSensorRole,
                           door: s.door,
                           light: s.light ?? null,
+                          tiltDeg: typeof s.tiltDeg === "number" ? s.tiltDeg : null,
                           battery: s.battery ?? null,
                           rssi: s.rssi ?? null,
                           lastDoorChangeAt: s.lastDoorChangeAt ?? null,
@@ -1463,6 +1474,14 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                               </span>
                               {isEntrance && lastTime && (
                                 <span className="opacity-75">· {lastTime}</span>
+                              )}
+                              {s.role === "vasistas" && (
+                                <span className="opacity-85">
+                                  · İvme {typeof s.tiltDeg === "number" ? `${s.tiltDeg}°` : "—"}
+                                </span>
+                              )}
+                              {s.role !== "vasistas" && typeof s.tiltDeg === "number" && s.tiltDeg > 0 && (
+                                <span className="opacity-85">· {s.tiltDeg}°</span>
                               )}
                               {typeof s.rssi === "number" && (() => {
                                 const h = getBleSignalHealth(s.rssi);
@@ -2636,13 +2655,15 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                             (r) => r.id === (s.role || "balcony_window")
                           );
                           const isEntrance = s.role === "entrance_door";
+                          const isVasistas = s.role === "vasistas";
                           const isBthome = s.protocol === "bthome";
                           const isOpen = s.door === "open" || s.door === "left_open";
                           const lastTime = formatShortTime(s.lastDoorChangeAt);
+                          const isEditing = editingSensorId === s.id;
                           return (
                             <div
                               key={s.id}
-                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                              className={`rounded-xl border px-3 py-2 text-xs font-medium ${
                                 isOpen
                                   ? "border-[#E6C4B0] bg-[#F3E3D8] text-[#9C4E24]"
                                   : isEntrance
@@ -2650,81 +2671,172 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                     : "border-[#C0DD97] bg-[#EAF3DE] text-[#3B6D11]"
                               }`}
                             >
-                              <div className="min-w-0 space-y-0.5">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {isEntrance ? (
-                                    <KeyRound className="h-3.5 w-3.5 shrink-0" />
-                                  ) : isOpen ? (
-                                    <DoorOpen className="h-3.5 w-3.5 shrink-0" />
-                                  ) : (
-                                    <DoorClosed className="h-3.5 w-3.5 shrink-0" />
-                                  )}
-                                  <span className="font-semibold">{s.name || s.id}</span>
-                                  <span className="rounded bg-white/75 px-1.5 py-0.5 text-[10px] font-semibold">
-                                    {roleMeta?.badge || "Balkon / Pencere"}
-                                  </span>
-                                  <span className="rounded bg-white/75 px-1.5 py-0.5 text-[10px] font-semibold">
-                                    {isBthome ? "BTHome v2" : "Xiaomi"}
-                                  </span>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] opacity-90">
-                                  <span>
-                                    {s.door === "closed"
-                                      ? "Kapalı"
-                                      : s.door === "left_open"
-                                        ? "Uzun Açık"
-                                        : "Açık"}
-                                  </span>
-                                  {s.light && (
-                                    <span>
-                                      ·{" "}
-                                      {typeof s.illuminanceLux === "number"
-                                        ? s.illuminanceLux <= 12
-                                          ? `Karanlık (${s.illuminanceLux} lx)`
-                                          : s.illuminanceLux < 50
-                                            ? `Loş (${s.illuminanceLux} lx)`
-                                            : `Aydınlık (${s.illuminanceLux} lx)`
-                                        : s.light === "bright"
-                                          ? "Aydınlık"
-                                          : "Loş / Karanlık"}
-                                    </span>
-                                  )}
-                                  {typeof s.tiltDeg === "number" && s.tiltDeg > 0 && (
-                                    <span>· Eğim {s.tiltDeg}°</span>
-                                  )}
-                                  {lastTime && <span>· Son hareket {lastTime}</span>}
-                                  {typeof s.battery === "number" && <span>· Pil %{s.battery}</span>}
-                                </div>
-                                {(() => {
-                                  const h = getBleSignalHealth(s.rssi, s.lastSeen);
-                                  return (
-                                    <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] opacity-95">
-                                      <SignalBars level={h.level} tone={h.tone} />
-                                      <span className="font-semibold">
-                                        BLE {h.label} ({h.range})
+                              {isEditing ? (
+                                <form
+                                  className="space-y-2 py-0.5"
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    const nextName = editingSensorName.trim();
+                                    if (!nextName) return;
+                                    void runAction(
+                                      `${nextName} sensör bilgileri güncellendi.`,
+                                      async () => {
+                                        await callFn("updateBleSensor", {
+                                          propertyId: selectedPropId,
+                                          unitId: selectedUnit.id,
+                                          sensorMac: s.id,
+                                          sensorName: nextName,
+                                          role: editingSensorRole,
+                                        });
+                                        setEditingSensorId(null);
+                                      }
+                                    );
+                                  }}
+                                >
+                                  <div className="text-[10.5px] font-semibold uppercase tracking-wider opacity-80">
+                                    Sensörü Düzenle · <span className="font-mono">{s.id}</span>
+                                  </div>
+                                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                    <input
+                                      type="text"
+                                      required
+                                      maxLength={80}
+                                      value={editingSensorName}
+                                      onChange={(e) => setEditingSensorName(e.target.value)}
+                                      placeholder="Sensör adı"
+                                      className="comus-input min-h-[44px] w-full bg-white text-[#2C2C1A]"
+                                    />
+                                    <select
+                                      value={editingSensorRole}
+                                      onChange={(e) =>
+                                        setEditingSensorRole(e.target.value as BleSensorRole)
+                                      }
+                                      className="comus-input min-h-[44px] w-full bg-white text-[#2C2C1A]"
+                                    >
+                                      {BLE_SENSOR_ROLES.map((r) => (
+                                        <option key={r.id} value={r.id}>
+                                          {r.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="submit"
+                                      disabled={busy || !editingSensorName.trim()}
+                                      className="comus-btn-primary min-h-[44px] px-4 text-xs"
+                                    >
+                                      <Check className="h-3.5 w-3.5" />
+                                      <span>Kaydet</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingSensorId(null)}
+                                      className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-[#C8C4B0] bg-white px-4 text-xs font-semibold text-[#2C2C1A]"
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                      <span>İptal</span>
+                                    </button>
+                                  </div>
+                                </form>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="min-w-0 space-y-0.5">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {isEntrance ? (
+                                        <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                                      ) : isOpen ? (
+                                        <DoorOpen className="h-3.5 w-3.5 shrink-0" />
+                                      ) : (
+                                        <DoorClosed className="h-3.5 w-3.5 shrink-0" />
+                                      )}
+                                      <span className="font-semibold">{s.name || s.id}</span>
+                                      <span className="rounded bg-white/75 px-1.5 py-0.5 text-[10px] font-semibold">
+                                        {roleMeta?.badge || "Balkon / Pencere"}
                                       </span>
-                                      {typeof s.rssi === "number" && <span>· {s.rssi} dBm</span>}
-                                      {h.ageLabel && <span>· {h.ageLabel}</span>}
+                                      <span className="rounded bg-white/75 px-1.5 py-0.5 text-[10px] font-semibold">
+                                        {isBthome ? "BTHome v2" : "Xiaomi"}
+                                      </span>
                                     </div>
-                                  );
-                                })()}
-                              </div>
-                              <button
-                                type="button"
-                                aria-label={`${s.name || s.id} sensörünü kaldır`}
-                                title="Sensörü kaldır"
-                                disabled={busy}
-                                onClick={() =>
-                                  setConfirmDelete({
-                                    kind: "sensor",
-                                    id: s.id,
-                                    label: s.name || s.id,
-                                  })
-                                }
-                                className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-lg text-[#B91C1C] hover:bg-white/70"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
+                                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] opacity-90">
+                                      <span>
+                                        {s.door === "closed"
+                                          ? "Kapalı"
+                                          : s.door === "left_open"
+                                            ? "Uzun Açık"
+                                            : "Açık"}
+                                      </span>
+                                      {s.light && (
+                                        <span>
+                                          ·{" "}
+                                          {typeof s.illuminanceLux === "number"
+                                            ? s.illuminanceLux <= 12
+                                              ? `Karanlık (${s.illuminanceLux} lx)`
+                                              : s.illuminanceLux < 50
+                                                ? `Loş (${s.illuminanceLux} lx)`
+                                                : `Aydınlık (${s.illuminanceLux} lx)`
+                                            : s.light === "bright"
+                                              ? "Aydınlık"
+                                              : "Loş / Karanlık"}
+                                        </span>
+                                      )}
+                                      {(isVasistas || (typeof s.tiltDeg === "number" && s.tiltDeg > 0)) && (
+                                        <span className="font-semibold">
+                                          · İvme / Eğim:{" "}
+                                          {typeof s.tiltDeg === "number" ? `${s.tiltDeg}°` : "—"}
+                                        </span>
+                                      )}
+                                      {lastTime && <span>· Son hareket {lastTime}</span>}
+                                      {typeof s.battery === "number" && <span>· Pil %{s.battery}</span>}
+                                    </div>
+                                    {(() => {
+                                      const h = getBleSignalHealth(s.rssi, s.lastSeen);
+                                      return (
+                                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] opacity-95">
+                                          <SignalBars level={h.level} tone={h.tone} />
+                                          <span className="font-semibold">
+                                            BLE {h.label} ({h.range})
+                                          </span>
+                                          {typeof s.rssi === "number" && <span>· {s.rssi} dBm</span>}
+                                          {h.ageLabel && <span>· {h.ageLabel}</span>}
+                                        </div>
+                                      );
+                                    })()}
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    <button
+                                      type="button"
+                                      aria-label={`${s.name || s.id} sensörünü düzenle`}
+                                      title="Sensörü düzenle"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setEditingSensorId(s.id);
+                                        setEditingSensorName(s.name || s.id);
+                                        setEditingSensorRole((s.role || "balcony_window") as BleSensorRole);
+                                      }}
+                                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[#2C2C1A] hover:bg-white/75"
+                                    >
+                                      <Pencil className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`${s.name || s.id} sensörünü kaldır`}
+                                      title="Sensörü kaldır"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        setConfirmDelete({
+                                          kind: "sensor",
+                                          id: s.id,
+                                          label: s.name || s.id,
+                                        })
+                                      }
+                                      className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[#B91C1C] hover:bg-white/70"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
