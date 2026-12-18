@@ -65,7 +65,7 @@ import {
 
 type HvacMode = "off" | "cool" | "heat" | "auto" | "dry" | "fan";
 type HvacFanSpeed = "auto" | "min" | "low" | "medium" | "high" | "max";
-type DetailTab = "autonomy" | "scenarios" | "devices" | "hardware" | "pwa_qr";
+type DetailTab = "autonomy" | "comfort" | "scenarios" | "devices" | "hardware" | "pwa_qr";
 type BleSensorRole = "balcony_window" | "entrance_door" | "vasistas" | "other";
 type BleSensorProtocol = "bthome" | "xiaomi";
 type CustomDeviceType =
@@ -147,6 +147,18 @@ interface RemoteHvacConfig {
   fanSpeed: HvacFanSpeed;
 }
 
+interface RemoteComfortClimateConfig {
+  enabled: boolean;
+  targetTempC: number;
+  deviationC: 1 | 2;
+  offDelayMinutes: 0 | 10 | 20 | 30;
+  lastCheckAtMs?: number | null;
+  targetReachedAtMs?: number | null;
+  lastActionMode?: "cool" | "heat" | "off" | null;
+  lastActionReason?: string | null;
+  lastActionAtMs?: number | null;
+}
+
 interface RemoteAutonomyConfig {
   doorOpenAutoOffEnabled: boolean;
   doorOpenDelaySec: number;
@@ -185,6 +197,7 @@ interface RemoteUnit {
   tvConfig: { brand: string; power: boolean; learnedButtons: string[] };
   customDevices?: CustomIrDevice[];
   autonomy: RemoteAutonomyConfig;
+  comfortClimate?: RemoteComfortClimateConfig;
   pwaConfig?: RemotePwaConfig;
   climateState?: {
     temperature: number | null;
@@ -568,6 +581,12 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
 
   const [editHvac, setEditHvac] = useState<RemoteHvacConfig | null>(null);
   const [editAutonomy, setEditAutonomy] = useState<RemoteAutonomyConfig | null>(null);
+  const [editComfort, setEditComfort] = useState<RemoteComfortClimateConfig>({
+    enabled: false,
+    targetTempC: 23,
+    deviationC: 2,
+    offDelayMinutes: 0,
+  });
   const [editPwa, setEditPwa] = useState<RemotePwaConfig>(DEFAULT_PWA_CONFIG);
 
   const [scName, setScName] = useState("");
@@ -739,6 +758,14 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
     if (!selectedPropId || !selectedUnit) return;
     setEditHvac(selectedUnit.hvacConfig);
     setEditAutonomy(selectedUnit.autonomy);
+    setEditComfort(
+      selectedUnit.comfortClimate ?? {
+        enabled: false,
+        targetTempC: selectedUnit.autonomy?.welcomeTargetTempC ?? 23,
+        deviationC: 2,
+        offDelayMinutes: 0,
+      }
+    );
     setEditPwa(selectedUnit.pwaConfig ?? DEFAULT_PWA_CONFIG);
     if (selectedUnit.hubMac) setHubMacInput(selectedUnit.hubMac);
 
@@ -1881,11 +1908,12 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                 </div>
               )}
 
-              {/* Section Tabs — Always 4 Clear Visible Controls */}
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {/* Section Tabs — 6 Clear Touch-Friendly Controls */}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {(
                   [
                     ["autonomy", "Kısıtlar & Limitler", Sliders],
+                    ["comfort", "Konfor İklimlendirme", Thermometer],
                     ["scenarios", "Senaryolar & BLE", Zap],
                     ["devices", "Cihaz Tanımla", Radio],
                     ["hardware", "Hub & IR Kütüphane", Tv],
@@ -2010,6 +2038,275 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                   </button>
                 </div>
               )}
+
+              {/* TAB: Konfor İklimlendirme (Zero-Keyboard Quick Controls) */}
+              {detailTab === "comfort" && (() => {
+                const liveTemp =
+                  typeof selectedUnit.climateState?.temperature === "number"
+                    ? selectedUnit.climateState.temperature
+                    : null;
+                const lowLimit = editComfort.targetTempC - editComfort.deviationC;
+                const highLimit = editComfort.targetTempC + editComfort.deviationC;
+                const saveComfort = (next: RemoteComfortClimateConfig, msg: string) => {
+                  setEditComfort(next);
+                  void runAction(msg, async () => {
+                    await callFn("updateUnitComfortClimate", {
+                      propertyId: selectedPropId,
+                      unitId: selectedUnit.id,
+                      enabled: next.enabled,
+                      targetTempC: next.targetTempC,
+                      deviationC: next.deviationC,
+                      offDelayMinutes: next.offDelayMinutes,
+                    });
+                  });
+                };
+                const lastCheckStr =
+                  typeof selectedUnit.comfortClimate?.lastCheckAtMs === "number"
+                    ? new Date(selectedUnit.comfortClimate.lastCheckAtMs).toLocaleTimeString(
+                        "tr-TR",
+                        { hour: "2-digit", minute: "2-digit" }
+                      )
+                    : null;
+                const nextCheckStr =
+                  typeof selectedUnit.comfortClimate?.lastCheckAtMs === "number"
+                    ? new Date(
+                        selectedUnit.comfortClimate.lastCheckAtMs + 60 * 60 * 1000
+                      ).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })
+                    : null;
+
+                return (
+                  <div className="space-y-4">
+                    {/* Top Enable Toggle + Live Room Summary */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C0DD97] bg-[#EAF3DE]/70 p-4">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#2E590C]">
+                          Konfor İklimlendirme (Saatlik Otomatik Kontrol)
+                        </div>
+                        <p className="mt-0.5 text-xs text-[#2C2C1A]">
+                          Her saatte 1 kez hub sıcaklık sensörünü kontrol eder; ideal dereceden sapma varsa klimayı çalıştırır ve hedefe gelince kapatır.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={editComfort.enabled}
+                        disabled={busy}
+                        onClick={() =>
+                          saveComfort(
+                            { ...editComfort, enabled: !editComfort.enabled },
+                            !editComfort.enabled
+                              ? `Konfor İklimlendirme aktif edildi (${editComfort.targetTempC}°C ±${editComfort.deviationC}°C).`
+                              : "Konfor İklimlendirme kapatıldı."
+                          )
+                        }
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center cursor-pointer disabled:opacity-50"
+                      >
+                        <span
+                          className={`relative inline-flex h-[36px] w-[82px] items-center rounded-full border p-1 transition-colors duration-200 ${
+                            editComfort.enabled
+                              ? "border-[#2E590C] bg-[#3B6D11]"
+                              : "border-[#B8B2A0] bg-[#9C9482]"
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none absolute left-2.5 text-[10px] font-extrabold tracking-wider text-white transition-opacity ${
+                              editComfort.enabled ? "opacity-100" : "opacity-0"
+                            }`}
+                          >
+                            AÇIK
+                          </span>
+                          <span
+                            className={`pointer-events-none absolute right-2 text-[10px] font-extrabold tracking-wider text-white transition-opacity ${
+                              editComfort.enabled ? "opacity-0" : "opacity-100"
+                            }`}
+                          >
+                            KAPALI
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className={`inline-flex h-[26px] w-[26px] transform items-center justify-center rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                              editComfort.enabled ? "translate-x-[46px]" : "translate-x-0"
+                            }`}
+                          />
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* 1. İdeal Oda Sıcaklığı (Stepper + Quick Chips, ZERO keyboard!) */}
+                    <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                          1. İdeal Oda Sıcaklığı
+                        </span>
+                        {liveTemp !== null && (
+                          <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#2C2C1A] border border-[#C8C4B0]/60">
+                            Şu an oda: {liveTemp.toFixed(1)}°C
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-center gap-4">
+                        <button
+                          type="button"
+                          aria-label="İdeal sıcaklığı 1 derece düşür"
+                          onClick={() =>
+                            setEditComfort((prev) => ({
+                              ...prev,
+                              targetTempC: Math.max(16, prev.targetTempC - 1),
+                            }))
+                          }
+                          className="inline-flex h-[52px] w-[52px] items-center justify-center rounded-full border border-[#C8C4B0] bg-white text-2xl font-bold text-[#2C2C1A] shadow-xs active:scale-95 cursor-pointer"
+                        >
+                          −
+                        </button>
+                        <div className="min-w-[110px] text-center">
+                          <div className="text-4xl font-extrabold tracking-tight text-[#1F4A2E]">
+                            {editComfort.targetTempC}°C
+                          </div>
+                          <div className="text-[11px] font-medium text-[#6B6B55]">
+                            İdeal hedef sıcaklık
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="İdeal sıcaklığı 1 derece yükselt"
+                          onClick={() =>
+                            setEditComfort((prev) => ({
+                              ...prev,
+                              targetTempC: Math.min(30, prev.targetTempC + 1),
+                            }))
+                          }
+                          className="inline-flex h-[52px] w-[52px] items-center justify-center rounded-full border border-[#C8C4B0] bg-white text-2xl font-bold text-[#2C2C1A] shadow-xs active:scale-95 cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-9">
+                        {[19, 20, 21, 22, 23, 24, 25, 26, 27].map((deg) => (
+                          <button
+                            key={deg}
+                            type="button"
+                            onClick={() =>
+                              setEditComfort((prev) => ({ ...prev, targetTempC: deg }))
+                            }
+                            className={`min-h-[44px] rounded-xl border text-xs font-bold transition active:scale-95 cursor-pointer ${
+                              editComfort.targetTempC === deg
+                                ? "border-[#3B6D11] bg-[#3B6D11] text-white shadow-xs"
+                                : "border-[#C8C4B0] bg-white text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                            }`}
+                          >
+                            {deg}°
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 2. Sapma Toleransı (±1°C / ±2°C) */}
+                    <div className="space-y-2.5 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                        2. İdeal Sıcaklıktan Sapma Seçeneği
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {([1, 2] as const).map((dev) => (
+                          <button
+                            key={dev}
+                            type="button"
+                            onClick={() =>
+                              setEditComfort((prev) => ({ ...prev, deviationC: dev }))
+                            }
+                            className={`min-h-[54px] rounded-xl border px-3 py-2 text-center transition active:scale-[0.98] cursor-pointer ${
+                              editComfort.deviationC === dev
+                                ? "border-[#3B6D11] bg-[#3B6D11] text-white shadow-xs"
+                                : "border-[#C8C4B0] bg-white text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                            }`}
+                          >
+                            <div className="text-sm font-bold">±{dev}°C Sapma</div>
+                            <div className="text-[10.5px] opacity-85">
+                              {editComfort.targetTempC - dev}°C altı ·{" "}
+                              {editComfort.targetTempC + dev}°C üstü
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                      <div className="rounded-lg border border-[#C0DD97]/80 bg-[#EAF3DE]/70 px-3 py-2 text-[11.5px] font-medium text-[#2E590C]">
+                        Oda <strong>{lowLimit}°C veya altına</strong> düşerse klima{" "}
+                        <strong>Isıtma ({editComfort.targetTempC}°C)</strong> ·{" "}
+                        <strong>{highLimit}°C veya üstüne</strong> çıkarsa klima{" "}
+                        <strong>Soğutma ({editComfort.targetTempC}°C)</strong> modunda çalışır.
+                      </div>
+                    </div>
+
+                    {/* 3. İdeal Sıcaklığa Gelince Kapatma Süresi */}
+                    <div className="space-y-2.5 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                        3. İdeal Sıcaklığa Gelince Klimayı Kapat
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {(
+                          [
+                            [0, "Hemen Kapat", "Ulaşınca anında"],
+                            [10, "10 dk Sonra", "Ulaştıktan +10 dk"],
+                            [20, "20 dk Sonra", "Ulaştıktan +20 dk"],
+                            [30, "30 dk Sonra", "Ulaştıktan +30 dk"],
+                          ] as const
+                        ).map(([mins, title, sub]) => (
+                          <button
+                            key={mins}
+                            type="button"
+                            onClick={() =>
+                              setEditComfort((prev) => ({ ...prev, offDelayMinutes: mins }))
+                            }
+                            className={`min-h-[54px] rounded-xl border px-2.5 py-2 text-center transition active:scale-[0.98] cursor-pointer ${
+                              editComfort.offDelayMinutes === mins
+                                ? "border-[#3B6D11] bg-[#3B6D11] text-white shadow-xs"
+                                : "border-[#C8C4B0] bg-white text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                            }`}
+                          >
+                            <div className="text-xs font-bold">{title}</div>
+                            <div className="text-[10px] opacity-85">{sub}</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Save Button */}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        saveComfort(
+                          editComfort,
+                          `Konfor İklimlendirme kaydedildi (${editComfort.targetTempC}°C ±${editComfort.deviationC}°C · ${
+                            editComfort.offDelayMinutes === 0
+                              ? "hemen kapat"
+                              : `${editComfort.offDelayMinutes} dk sonra kapat`
+                          }).`
+                        )
+                      }
+                      className="comus-btn-primary min-h-[48px] w-full text-sm font-semibold"
+                    >
+                      Konfor Ayarlarını Kaydet
+                    </button>
+
+                    {/* Status Card */}
+                    {(lastCheckStr || selectedUnit.comfortClimate?.lastActionReason) && (
+                      <div className="space-y-1 rounded-xl border border-[#C8C4B0]/70 bg-[#FFFCFA] p-3 text-xs text-[#2C2C1A]">
+                        {selectedUnit.comfortClimate?.lastActionReason && (
+                          <div className="font-medium text-[#2E590C]">
+                            {selectedUnit.comfortClimate.lastActionReason}
+                          </div>
+                        )}
+                        <div className="text-[11px] text-[#6B6B55]">
+                          {lastCheckStr ? `Son saatlik kontrol: ${lastCheckStr}` : ""}
+                          {lastCheckStr && nextCheckStr ? " · " : ""}
+                          {nextCheckStr ? `Sonraki kontrol: ${nextCheckStr}` : ""}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* TAB 2: Scenarios & Xiaomi BLE Sensors */}
               {detailTab === "scenarios" && (
