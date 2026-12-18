@@ -48,6 +48,7 @@ import {
   Thermometer,
   Trash2,
   Tv,
+  Unlock,
   X,
   Zap,
 } from "lucide-react";
@@ -546,6 +547,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
 
   const [detailTab, setDetailTab] = useState<DetailTab>("autonomy");
   const [busy, setBusy] = useState(false);
+  const [checkoutBusyUnitId, setCheckoutBusyUnitId] = useState<string | null>(null);
   const unitPanelRef = useRef<HTMLDivElement | null>(null);
 
   const [roomPickerOpen, setRoomPickerOpen] = useState(false);
@@ -918,6 +920,76 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
         unitPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 150);
     });
+  };
+
+  /**
+   * One-tap Check-Out OFF / ON sliding switch directly inside each unit's hub card.
+   * - OFF: revokes Guest QR session immediately (`guestAccess.active = false`), blocking PWA remote access.
+   * - ON: issues a fresh active Guest QR session and syncs it to the linked PurelyIstanbul room QR.
+   */
+  const handleUnitCheckoutToggle = async (u: RemoteUnit) => {
+    if (!selectedPropId || checkoutBusyUnitId || busy) return;
+    const currentlyActive = Boolean(u.guestAccess?.active);
+
+    if (!currentlyActive && !u.hubMac) {
+      toast.error(`Oda ${u.roomNumber} için önce bir IR Hub eşlemelisiniz.`);
+      return;
+    }
+
+    const syncMatchingRoomQr = (qrUrl: string | null) => {
+      if (!targetHotel) return;
+      const matchedRoom = targetHotel.rooms.find(
+        (r) =>
+          r.remoteHub?.unitId === u.id ||
+          r.number.trim().toLowerCase() === u.roomNumber.trim().toLowerCase()
+      );
+      if (!matchedRoom) return;
+      const nextLink: RoomRemoteHubLink = {
+        enabled: true,
+        propertyId: selectedPropId,
+        unitId: u.id,
+        hubMac: u.hubMac || matchedRoom.remoteHub?.hubMac || "",
+        hubMode: matchedRoom.remoteHub?.hubMode || hubMode,
+        localIp: matchedRoom.remoteHub?.localIp || hubIpInput,
+        activeQrUrl: qrUrl ?? undefined,
+      };
+      const updatedRooms = targetHotel.rooms.map((r) =>
+        r.id === matchedRoom.id ? { ...r, remoteHub: nextLink } : r
+      );
+      XeniosStore.updateHotel(targetHotel.id, { rooms: updatedRooms });
+    };
+
+    setCheckoutBusyUnitId(u.id);
+    try {
+      if (currentlyActive) {
+        await callFn("revokeGuestAccess", {
+          propertyId: selectedPropId,
+          unitId: u.id,
+          powerOffDevices: Boolean(u.autonomy?.checkoutAutoPowerOff),
+        });
+        syncMatchingRoomQr(null);
+        toast.success(`Oda ${u.roomNumber} Check-Out OFF — misafir QR kumanda erişimi kapatıldı.`);
+      } else {
+        const now = Date.now();
+        const res = await callFn<Record<string, unknown>, { qrUrl: string }>(
+          "issueGuestAccess",
+          {
+            propertyId: selectedPropId,
+            unitId: u.id,
+            guestName: u.guestAccess?.guestName || "Misafir",
+            reservationCode: u.guestAccess?.reservationCode || "AKTIF",
+            checkInIso: new Date(now - 60_000).toISOString(),
+            checkOutIso: new Date(now + 30 * 86_400_000).toISOString(),
+          }
+        );
+        syncMatchingRoomQr(res.qrUrl);
+        toast.success(`Oda ${u.roomNumber} Check-Out ON — misafir QR kumanda erişimi açıldı.`);
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Check-Out erişim durumu güncellenemedi.");
+    } finally {
+      setCheckoutBusyUnitId(null);
+    }
   };
 
   /**
@@ -1467,6 +1539,81 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         );
                       })}
                     </div>
+
+                    {/* Sliding Check-Out OFF / ON Switch (Controls Guest QR PWA Access) */}
+                    {(() => {
+                      const isQrOn = Boolean(u.guestAccess?.active);
+                      const isToggling = checkoutBusyUnitId === u.id;
+                      return (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          className="mt-2.5 flex min-w-0 items-center justify-between gap-2 border-t border-[#C8C4B0]/60 pt-2.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#2C2C1A]">
+                              {isQrOn ? (
+                                <Unlock className="h-3.5 w-3.5 shrink-0 text-[#3B6D11]" />
+                              ) : (
+                                <Lock className="h-3.5 w-3.5 shrink-0 text-[#9C4E24]" />
+                              )}
+                              <span className="truncate">Check-Out (QR Kumanda)</span>
+                            </div>
+                            <div className="truncate text-[10.5px] text-[#6B6B55]">
+                              {isQrOn
+                                ? "ON · Misafir QR ile kumandaya erişebilir"
+                                : "OFF · Misafir QR kumanda erişimi kilitli"}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={isQrOn}
+                            aria-label={`Oda ${u.roomNumber} Check-Out QR Kumanda erişimi: ${isQrOn ? "ON" : "OFF"}`}
+                            disabled={busy || isToggling || (!isQrOn && !u.hubMac)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleUnitCheckoutToggle(u);
+                            }}
+                            className="inline-flex min-h-[44px] shrink-0 items-center justify-center py-1 focus:outline-none disabled:opacity-55 cursor-pointer"
+                          >
+                            <span
+                              className={`relative inline-flex h-[36px] w-[82px] items-center rounded-full border p-1 transition-colors duration-200 ${
+                                isQrOn
+                                  ? "border-[#2E590C] bg-[#3B6D11]"
+                                  : "border-[#B89D8A] bg-[#9C4E24]"
+                              }`}
+                            >
+                              <span
+                                className={`pointer-events-none absolute left-2.5 text-[10px] font-extrabold tracking-wider text-white transition-opacity ${
+                                  isQrOn ? "opacity-100" : "opacity-0"
+                                }`}
+                              >
+                                ON
+                              </span>
+                              <span
+                                className={`pointer-events-none absolute right-2 text-[10px] font-extrabold tracking-wider text-white transition-opacity ${
+                                  isQrOn ? "opacity-0" : "opacity-100"
+                                }`}
+                              >
+                                OFF
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className={`inline-flex h-[26px] w-[26px] transform items-center justify-center rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                                  isQrOn ? "translate-x-[46px]" : "translate-x-0"
+                                }`}
+                              >
+                                {isToggling && (
+                                  <Loader2 className="h-3 w-3 animate-spin text-[#3B6D11]" />
+                                )}
+                              </span>
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })
