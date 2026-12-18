@@ -529,22 +529,31 @@ export function GuestRemoteTab({ hotel, roomNumber, lang }: GuestRemoteTabProps)
       );
     });
 
-    const msLeft = Math.max(0, phase.validUntilMs - Date.now());
-    const expiryTimer = window.setTimeout(() => {
-      void signOut(guestAuth);
-      setPhase({
-        kind: "locked",
-        title: isTrRef.current ? "Check-Out Saati Doldu" : "Check-Out Reached",
-        message: isTrRef.current
-          ? "Check-out saatiniz dolduğu için kumanda erişimi kilitlendi."
-          : "Remote access is locked after check-out.",
-      });
-    }, msLeft + 500);
+    let expiryTimer: number | null = null;
+    const scheduleExpiry = () => {
+      const remaining = phase.validUntilMs - Date.now();
+      if (remaining <= 0) {
+        void signOut(guestAuth);
+        setPhase({
+          kind: "locked",
+          title: isTrRef.current ? "Check-Out Saati Doldu" : "Check-Out Reached",
+          message: isTrRef.current
+            ? "Check-out saatiniz dolduğu için kumanda erişimi kilitlendi."
+            : "Remote access is locked after check-out.",
+        });
+        return;
+      }
+      // Browser setTimeout clamps/overflows delays > 2^31-1 ms (~24.8 days) to 0ms.
+      // Cap each hop to 2,000,000,000 ms (~23 days) and re-check safely.
+      const delay = Math.min(remaining + 500, 2_000_000_000);
+      expiryTimer = window.setTimeout(scheduleExpiry, delay);
+    };
+    scheduleExpiry();
 
     return () => {
       unsubUnit();
       unsubLearned();
-      window.clearTimeout(expiryTimer);
+      if (expiryTimer !== null) window.clearTimeout(expiryTimer);
     };
   }, [phase]);
 
