@@ -199,7 +199,7 @@ interface RemoteUnit {
     role: BleSensorRole;
     protocol?: BleSensorProtocol;
     door: "open" | "closed" | "left_open";
-    light?: "bright" | "dark" | null;
+    light?: "bright" | "dim" | "dark" | null;
     illuminanceLux?: number | null;
     tiltDeg?: number | null;
     battery?: number | null;
@@ -214,7 +214,7 @@ interface RemoteUnit {
     lastClosedAt?: Timestamp | null;
     openCount: number;
   };
-  lightSummary?: { state: "bright" | "dark"; updatedAt?: Timestamp | null };
+  lightSummary?: { state: "bright" | "dim" | "dark"; updatedAt?: Timestamp | null };
   guestAccess?: {
     active: boolean;
     stayId: string | null;
@@ -249,6 +249,7 @@ interface RemoteScenario {
     | "door_open"
     | "door_closed"
     | "light_dark"
+    | "light_dim"
     | "light_bright"
     | "temp_above"
     | "temp_below"
@@ -278,7 +279,7 @@ interface RemoteBleSensor {
   role?: BleSensorRole;
   protocol?: BleSensorProtocol;
   door: "open" | "closed" | "left_open";
-  light?: "bright" | "dark" | null;
+  light?: "bright" | "dim" | "dark" | null;
   illuminanceLux?: number | null;
   tiltDeg?: number | null;
   battery?: number | null;
@@ -1407,9 +1408,11 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         className={`inline-flex items-center gap-1 font-medium ${
                           unitLight === "dark"
                             ? "text-[#3B4A6B]"
-                            : unitLight === "bright"
-                              ? "text-[#9C6B14]"
-                              : "text-[#6B6B55]"
+                            : unitLight === "dim"
+                              ? "text-[#8A6D3B]"
+                              : unitLight === "bright"
+                                ? "text-[#9C6B14]"
+                                : "text-[#6B6B55]"
                         }`}
                       >
                         {unitLight === "dark" ? (
@@ -1418,10 +1421,12 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                           <Sun className="h-3.5 w-3.5" />
                         )}
                         {unitLight === "dark"
-                          ? "Loş / Karanlık"
-                          : unitLight === "bright"
-                            ? "Aydınlık"
-                            : "Işık —"}
+                          ? "Karanlık"
+                          : unitLight === "dim"
+                            ? "Loş"
+                            : unitLight === "bright"
+                              ? "Aydınlık"
+                              : "Işık —"}
                       </span>
                       {cardSensors.length === 0 && (
                         <span
@@ -1735,10 +1740,12 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                               ? `Loş (${lux} lx)`
                               : `Aydınlık (${lux} lx)`
                           : st === "dark"
-                            ? "Loş / Karanlık"
-                            : st === "bright"
-                              ? "Aydınlık"
-                              : "Bekleniyor";
+                            ? "Karanlık"
+                            : st === "dim"
+                              ? "Loş"
+                              : st === "bright"
+                                ? "Aydınlık"
+                                : "Bekleniyor";
                       return (
                         <div className="mt-1 space-y-0.5">
                           <div className="flex items-center gap-1 text-sm font-semibold text-[#2C2C1A]">
@@ -2048,6 +2055,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         <option value="door_open">Kapı / Pencere Açılırsa</option>
                         <option value="door_closed">Kapı / Pencere Kapanırsa</option>
                         <option value="light_dark">Ortam Karanlık Olursa (Işık Sensörü)</option>
+                        <option value="light_dim">Ortam Loş Olursa (Işık Sensörü)</option>
                         <option value="light_bright">Ortam Aydınlık Olursa (Işık Sensörü)</option>
                         <option value="temp_above">Sıcaklık Üzerine Çıkarsa (°C)</option>
                         <option value="temp_below">Sıcaklık Altına Düşerse (°C)</option>
@@ -2224,8 +2232,12 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                               : scTrigger === "door_open"
                                 ? "Kapı/Pencere Açık Senaryosu"
                                 : scTrigger === "light_dark"
-                                  ? "Karanlık Ortam Senaryosu"
-                                  : "Otonom Senaryo";
+                                  ? `${scSensorMac ? `${bleSensors.find((b) => b.id === scSensorMac)?.name || scSensorMac} · ` : ""}Karanlık Ortam Senaryosu`
+                                  : scTrigger === "light_dim"
+                                    ? `${scSensorMac ? `${bleSensors.find((b) => b.id === scSensorMac)?.name || scSensorMac} · ` : ""}Loş Işık Senaryosu`
+                                    : scTrigger === "light_bright"
+                                      ? `${scSensorMac ? `${bleSensors.find((b) => b.id === scSensorMac)?.name || scSensorMac} · ` : ""}Aydınlık Ortam Senaryosu`
+                                      : "Otonom Senaryo";
                         const finalName = scName.trim() || autoName;
                         void runAction("Senaryo kaydedildi.", async () => {
                           await callFn("upsertUnitScenario", {
@@ -2236,7 +2248,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                             triggerType: scTrigger,
                             thresholdValue: parsedThreshold,
                             sensorMac:
-                              ["door_open", "door_closed", "light_dark", "light_bright"].includes(scTrigger) &&
+                              ["door_open", "door_closed", "light_dark", "light_dim", "light_bright"].includes(scTrigger) &&
                               scSensorMac
                                 ? scSensorMac
                                 : null,
@@ -2282,9 +2294,11 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                     ? `${sensorNameLabel || "Kapı / Pencere"} kapanırsa`
                                     : sc.triggerType === "light_dark"
                                       ? `${sensorNameLabel ? `${sensorNameLabel}: ` : ""}Ortam karanlık olursa`
-                                      : sc.triggerType === "light_bright"
-                                        ? `${sensorNameLabel ? `${sensorNameLabel}: ` : ""}Ortam aydınlık olursa`
-                                        : sc.triggerType;
+                                      : sc.triggerType === "light_dim"
+                                        ? `${sensorNameLabel ? `${sensorNameLabel}: ` : ""}Ortam loş olursa`
+                                        : sc.triggerType === "light_bright"
+                                          ? `${sensorNameLabel ? `${sensorNameLabel}: ` : ""}Ortam aydınlık olursa`
+                                          : sc.triggerType;
                       const actLabel =
                         sc.actionType === "ac_set"
                           ? `Klimayı ${
@@ -2777,7 +2791,9 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                                 : `Aydınlık (${s.illuminanceLux} lx)`
                                             : s.light === "bright"
                                               ? "Aydınlık"
-                                              : "Loş / Karanlık"}
+                                              : s.light === "dim"
+                                                ? "Loş"
+                                                : "Karanlık"}
                                         </span>
                                       )}
                                       {(isVasistas || (typeof s.tiltDeg === "number" && s.tiltDeg > 0)) && (
