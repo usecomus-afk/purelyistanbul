@@ -1,0 +1,32 @@
+{
+  "name": "Purely Hub Lab — Developer IoT Test Console",
+  "short_name": "Hub Lab",
+  "description": "Comus IR Hub ve bağlı BLE/BTHome sensörler için gelişmiş canlı test, izleme ve geliştirici yapılandırma PWA'sı",
+  "start_url": "/hub-lab",
+  "scope": "/hub-lab",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B0C0F",
+  "theme_color": "#C9A227",
+  "categories": ["utilities", "developer", "productivity"],
+  "icons": [
+    {
+      "src": "/icon.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/apple-icon.png",
+      "type": "image/png",
+      "sizes": "180x180",
+      "purpose": "any"
+    },
+    {
+      "src": "/itunes-512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any"
+    }
+  ]
+}

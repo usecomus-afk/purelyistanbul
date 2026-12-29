@@ -14,7 +14,9 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   where,
@@ -22,12 +24,18 @@ import {
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import {
+  Activity,
+  AlertCircle,
+  Battery,
   Blinds,
   Building2,
   Check,
+  CheckCircle2,
+  Clock,
   Copy,
   DoorClosed,
   DoorOpen,
+  Download,
   Droplets,
   ExternalLink,
   Fan,
@@ -43,6 +51,8 @@ import {
   Power,
   QrCode,
   Radio,
+  RefreshCw,
+  ShieldCheck,
   Sliders,
   Snowflake,
   Sun,
@@ -50,6 +60,8 @@ import {
   Trash2,
   Tv,
   Unlock,
+  Wifi,
+  WifiOff,
   X,
   Zap,
 } from "lucide-react";
@@ -65,7 +77,7 @@ import {
 
 type HvacMode = "off" | "cool" | "heat" | "auto" | "dry" | "fan";
 type HvacFanSpeed = "auto" | "min" | "low" | "medium" | "high" | "max";
-type DetailTab = "autonomy" | "comfort" | "scenarios" | "devices" | "hardware" | "pwa_qr";
+type DetailTab = "test" | "autonomy" | "comfort" | "scenarios" | "devices" | "hardware" | "pwa_qr";
 type BleSensorRole = "balcony_window" | "entrance_door" | "vasistas" | "other";
 type BleSensorProtocol = "bthome" | "xiaomi";
 type CustomDeviceType =
@@ -116,6 +128,15 @@ interface LiveHubDeviceDoc {
   online?: boolean;
   rssi?: number | null;
   firmwareVersion?: string | null;
+  localIp?: string | null;
+  ip?: string | null;
+  hubMode?: string | null;
+  mode?: string | null;
+  uptimeSec?: number | null;
+  uptime?: string | number | null;
+  freeHeap?: number | null;
+  lastSeen?: Timestamp | number | string | null;
+  updatedAt?: Timestamp | number | string | null;
   state?: {
     irLearningMode?: boolean;
   };
@@ -126,6 +147,15 @@ interface LiveHubDeviceDoc {
     customSlot?: "on" | "off" | null;
   } | null;
   nearbyBleSensors?: NearbyBleSensor[];
+}
+
+interface TestEventEntry {
+  id: string;
+  atMs: number;
+  source: "hub" | "sensor" | "climate" | "hvac" | "tv" | "autonomy";
+  label: string;
+  detail: string;
+  tone: "good" | "warn" | "info" | "danger";
 }
 
 interface RemoteProperty {
@@ -302,6 +332,56 @@ interface RemoteBleSensor {
   lastDoorChangeAt?: Timestamp | null;
 }
 
+interface PersistedSensorEvent {
+  id: string;
+  sensorMac: string;
+  sensorName: string;
+  role: BleSensorRole;
+  type: "door" | "light" | string;
+  value: string;
+  tsMs: number | null;
+}
+
+interface LearnedIrSignal {
+  id: string;
+  label: string;
+  category: "tv" | "ac" | "other";
+  protocol?: string | null;
+  bits?: number | null;
+  data?: string | null;
+  rawString?: string | null;
+  learnedAtMs: number | null;
+}
+
+interface HubCommandLog {
+  id: string;
+  type: string;
+  source: string;
+  status: string;
+  hubAcked?: boolean | null;
+  attempts?: number | null;
+  roundtripMs?: number | null;
+  error?: string | null;
+  transport?: string | null;
+  payload?: Record<string, unknown> | null;
+  createdAtMs: number | null;
+}
+
+function formatDateTimeShort(ms: number | null): string {
+  if (ms === null || !Number.isFinite(ms)) return "—";
+  try {
+    return new Date(ms).toLocaleString("tr-TR", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    return "—";
+  }
+}
+
 interface BleSignalHealth {
   level: 0 | 1 | 2 | 3 | 4;
   label: string;
@@ -311,22 +391,78 @@ interface BleSignalHealth {
   ageLabel: string | null;
 }
 
+function toMillisSafe(ts?: Timestamp | number | string | null): number | null {
+  if (ts === null || ts === undefined) return null;
+  if (typeof ts === "number") return Number.isFinite(ts) ? ts : null;
+  if (typeof ts === "string") {
+    const parsed = Date.parse(ts);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (typeof ts.toMillis === "function") {
+    try {
+      return ts.toMillis();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function formatRelativeAge(
+  ts?: Timestamp | number | string | null,
+  nowMs: number = Date.now()
+): { ageSec: number | null; label: string | null } {
+  const ms = toMillisSafe(ts);
+  if (ms === null) return { ageSec: null, label: null };
+  const ageSec = Math.max(0, Math.round((nowMs - ms) / 1000));
+  if (ageSec < 60) return { ageSec, label: `${ageSec} sn önce` };
+  if (ageSec < 3600) return { ageSec, label: `${Math.floor(ageSec / 60)} dk önce` };
+  if (ageSec < 86400) return { ageSec, label: `${Math.floor(ageSec / 3600)} sa önce` };
+  return { ageSec, label: `${Math.floor(ageSec / 86400)} gün önce` };
+}
+
+function formatClockTime(ms: number): string {
+  try {
+    return new Date(ms).toLocaleTimeString("tr-TR", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+function formatUptime(raw?: string | number | null): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "string") return raw.trim() || null;
+  if (!Number.isFinite(raw) || raw < 0) return null;
+  const totalSec = Math.floor(raw);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  if (days > 0) return `${days}g ${hours}sa ${mins}dk`;
+  if (hours > 0) return `${hours}sa ${mins}dk`;
+  return `${mins}dk`;
+}
+
+function getHubSignalLabel(rssi?: number | null): {
+  label: string;
+  tone: "good" | "warn" | "danger";
+} {
+  if (typeof rssi !== "number") return { label: "Ölçüm bekleniyor", tone: "warn" };
+  if (rssi >= -60) return { label: "Çok İyi", tone: "good" };
+  if (rssi >= -72) return { label: "İyi", tone: "good" };
+  if (rssi >= -82) return { label: "Orta", tone: "warn" };
+  return { label: "Zayıf", tone: "danger" };
+}
+
 function getBleSignalHealth(
   rssi?: number | null,
-  lastSeen?: Timestamp | null
+  lastSeen?: Timestamp | number | string | null,
+  nowMs: number = Date.now()
 ): BleSignalHealth {
-  let ageSec: number | null = null;
-  if (lastSeen && typeof lastSeen.toMillis === "function") {
-    ageSec = Math.max(0, Math.round((Date.now() - lastSeen.toMillis()) / 1000));
-  }
-  const ageLabel =
-    ageSec === null
-      ? null
-      : ageSec < 60
-        ? `${ageSec} sn önce`
-        : ageSec < 3600
-          ? `${Math.floor(ageSec / 60)} dk önce`
-          : `${Math.floor(ageSec / 3600)} sa önce`;
+  const { ageSec, label: ageLabel } = formatRelativeAge(lastSeen, nowMs);
 
   if (ageSec !== null && ageSec > 300) {
     return {
@@ -557,6 +693,15 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [bleSensors, setBleSensors] = useState<RemoteBleSensor[]>([]);
   const [learnedCount, setLearnedCount] = useState(0);
   const [learnedIds, setLearnedIds] = useState<Set<string>>(new Set());
+  const [learnedSignals, setLearnedSignals] = useState<LearnedIrSignal[]>([]);
+  const [hubCommands, setHubCommands] = useState<HubCommandLog[]>([]);
+  const [hubCommandsError, setHubCommandsError] = useState<string | null>(null);
+  const [sensorEventsByMac, setSensorEventsByMac] = useState<Record<string, PersistedSensorEvent[]>>({});
+  const [sensorEventsLoading, setSensorEventsLoading] = useState(false);
+  const [sensorEventsError, setSensorEventsError] = useState<string | null>(null);
+  const [sensorEventTypeFilter, setSensorEventTypeFilter] = useState<"all" | "door" | "light">("door");
+  const [sensorEventMacFilter, setSensorEventMacFilter] = useState<string>("all");
+  const [expandedRawIrId, setExpandedRawIrId] = useState<string | null>(null);
   const [liveHubDoc, setLiveHubDoc] = useState<LiveHubDeviceDoc | null>(null);
   const [newCustomType, setNewCustomType] = useState<CustomDeviceType>("fan");
   const [newCustomName, setNewCustomName] = useState("");
@@ -566,10 +711,40 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   const [linkHotelId, setLinkHotelId] = useState(() => hotels[0]?.id ?? "");
   const [linkRoomId, setLinkRoomId] = useState(() => hotels[0]?.rooms?.[0]?.id ?? "");
 
-  const [detailTab, setDetailTab] = useState<DetailTab>("autonomy");
+  const [detailTab, setDetailTab] = useState<DetailTab>("test");
   const [busy, setBusy] = useState(false);
   const [checkoutBusyUnitId, setCheckoutBusyUnitId] = useState<string | null>(null);
   const unitPanelRef = useRef<HTMLDivElement | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [propsLoading, setPropsLoading] = useState(false);
+  const [unitsLoading, setUnitsLoading] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
+  const [copiedMac, setCopiedMac] = useState(false);
+  const [testEvents, setTestEvents] = useState<TestEventEntry[]>([]);
+  const prevSnapRef = useRef<{
+    unitId: string;
+    hubOnline: boolean | null;
+    doors: Record<string, string>;
+    lights: Record<string, string | null>;
+    acPower: boolean | null;
+    tvPower: boolean | null;
+    temp: number | null;
+    humidity: number | null;
+    lastAction: string | null;
+    staleSensors: Record<string, boolean>;
+  } | null>(null);
+
+  const pushTestEvent = useCallback((entry: Omit<TestEventEntry, "id" | "atMs">) => {
+    const now = Date.now();
+    const id = `${now}-${Math.random().toString(36).slice(2, 7)}`;
+    setTestEvents((prev) => [{ id, atMs: now, ...entry }, ...prev].slice(0, 60));
+  }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 10_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const [roomPickerOpen, setRoomPickerOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<{
@@ -721,38 +896,61 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   useEffect(() => {
     if (!user) {
       setProperties([]);
+      setPropsLoading(false);
       return;
     }
+    setPropsLoading(true);
+    setDataError(null);
     const db = getPurelyRemoteDb();
     const q = query(collection(db, "properties"), where("ownerUid", "==", user.uid));
-    return onSnapshot(q, (snap) => {
-      const list: RemoteProperty[] = snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<RemoteProperty, "id">),
-      }));
-      setProperties(list);
-      setSelectedPropId((prev) =>
-        list.some((p) => p.id === prev) ? prev : list[0]?.id ?? ""
-      );
-    });
-  }, [user]);
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list: RemoteProperty[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<RemoteProperty, "id">),
+        }));
+        setProperties(list);
+        setSelectedPropId((prev) =>
+          list.some((p) => p.id === prev) ? prev : list[0]?.id ?? ""
+        );
+        setPropsLoading(false);
+      },
+      (err) => {
+        console.warn("[PurelyRemoteHub] properties dinleme hatası:", err);
+        setDataError("Mülk verileri okunamadı. Bağlantınızı kontrol edip tekrar deneyin.");
+        setPropsLoading(false);
+      }
+    );
+  }, [user, retryKey]);
 
   useEffect(() => {
     if (!selectedPropId) {
       setUnits([]);
+      setUnitsLoading(false);
       return;
     }
+    setUnitsLoading(true);
     const db = getPurelyRemoteDb();
-    return onSnapshot(collection(db, "properties", selectedPropId, "units"), (snap) => {
-      const list: RemoteUnit[] = snap.docs
-        .map((d) => ({ id: d.id, ...(d.data() as Omit<RemoteUnit, "id">) }))
-        .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber, "tr", { numeric: true }));
-      setUnits(list);
-      setSelectedUnitId((prev) =>
-        list.some((u) => u.id === prev) ? prev : list[0]?.id ?? ""
-      );
-    });
-  }, [selectedPropId]);
+    return onSnapshot(
+      collection(db, "properties", selectedPropId, "units"),
+      (snap) => {
+        const list: RemoteUnit[] = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<RemoteUnit, "id">) }))
+          .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber, "tr", { numeric: true }));
+        setUnits(list);
+        setSelectedUnitId((prev) =>
+          list.some((u) => u.id === prev) ? prev : list[0]?.id ?? ""
+        );
+        setUnitsLoading(false);
+      },
+      (err) => {
+        console.warn("[PurelyRemoteHub] units dinleme hatası:", err);
+        setDataError("Birim telemetri verileri okunamadı. Tekrar deneyin.");
+        setUnitsLoading(false);
+      }
+    );
+  }, [selectedPropId, retryKey]);
 
   useEffect(() => {
     if (!selectedPropId || !selectedUnit) return;
@@ -767,6 +965,9 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
       }
     );
     setEditPwa(selectedUnit.pwaConfig ?? DEFAULT_PWA_CONFIG);
+    setEditingSensorId(null);
+    setTestEvents([]);
+    prevSnapRef.current = null;
     if (selectedUnit.hubMac) setHubMacInput(selectedUnit.hubMac);
 
     const db = getPurelyRemoteDb();
@@ -776,32 +977,117 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
         setScenarios(
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RemoteScenario, "id">) }))
         );
+      },
+      (err) => {
+        console.warn("[PurelyRemoteHub] scenarios dinleme hatası:", err);
+        setDataError("Senaryo listesi okunamadı.");
       }
     );
 
     let unsubBle = () => {};
     let unsubLearned = () => {};
+    let unsubCommands = () => {};
     let unsubDevice = () => {};
     if (selectedUnit.hubMac) {
-      unsubBle = onSnapshot(collection(db, "devices", selectedUnit.hubMac, "ble"), (snap) => {
-        setBleSensors(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RemoteBleSensor, "id">) }))
-        );
-      });
+      unsubBle = onSnapshot(
+        collection(db, "devices", selectedUnit.hubMac, "ble"),
+        (snap) => {
+          setBleSensors(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RemoteBleSensor, "id">) }))
+          );
+        },
+        (err) => {
+          console.warn("[PurelyRemoteHub] ble dinleme hatası:", err);
+          setDataError("BLE sensör verileri okunamadı.");
+        }
+      );
       unsubLearned = onSnapshot(
         collection(db, "devices", selectedUnit.hubMac, "learned"),
         (snap) => {
           setLearnedCount(snap.size);
           setLearnedIds(new Set(snap.docs.map((d) => d.id)));
+          const parsedSignals: LearnedIrSignal[] = snap.docs
+            .map((d) => {
+              const raw = d.data() as Record<string, unknown>;
+              const cat: LearnedIrSignal["category"] =
+                raw.category === "tv" || raw.category === "ac" ? raw.category : "other";
+              return {
+                id: d.id,
+                label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : d.id,
+                category: cat,
+                protocol: typeof raw.protocol === "string" ? raw.protocol : null,
+                bits: typeof raw.bits === "number" ? raw.bits : null,
+                data: typeof raw.data === "string" ? raw.data : null,
+                rawString: typeof raw.rawString === "string" ? raw.rawString : null,
+                learnedAtMs: toMillisSafe(
+                  (raw.learnedAt ?? raw.updatedAt ?? raw.createdAt) as Timestamp | number | string | null
+                ),
+              };
+            })
+            .sort((a, b) => (b.learnedAtMs ?? 0) - (a.learnedAtMs ?? 0));
+          setLearnedSignals(parsedSignals);
+        },
+        (err) => {
+          console.warn("[PurelyRemoteHub] learned IR dinleme hatası:", err);
         }
       );
-      unsubDevice = onSnapshot(doc(db, "devices", selectedUnit.hubMac), (snap) => {
-        setLiveHubDoc(snap.exists() ? (snap.data() as LiveHubDeviceDoc) : null);
-      });
+      setHubCommandsError(null);
+      unsubCommands = onSnapshot(
+        query(
+          collection(db, "devices", selectedUnit.hubMac, "commands"),
+          orderBy("createdAt", "desc"),
+          limit(25)
+        ),
+        (snap) => {
+          const rows: HubCommandLog[] = snap.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            return {
+              id: d.id,
+              type: typeof raw.type === "string" ? raw.type : "command",
+              source: typeof raw.source === "string" ? raw.source : "—",
+              status: typeof raw.status === "string" ? raw.status : "unknown",
+              hubAcked: typeof raw.hubAcked === "boolean" ? raw.hubAcked : null,
+              attempts: typeof raw.attempts === "number" ? raw.attempts : null,
+              roundtripMs: typeof raw.roundtripMs === "number" ? raw.roundtripMs : null,
+              error: typeof raw.error === "string" ? raw.error : null,
+              transport: typeof raw.transport === "string" ? raw.transport : null,
+              payload:
+                raw.payload && typeof raw.payload === "object"
+                  ? (raw.payload as Record<string, unknown>)
+                  : null,
+              createdAtMs: toMillisSafe(
+                (raw.createdAt ?? raw.executedAt) as Timestamp | number | string | null
+              ),
+            };
+          });
+          setHubCommands(rows);
+          setHubCommandsError(null);
+        },
+        (err) => {
+          console.warn("[PurelyRemoteHub] commands dinleme hatası:", err);
+          setHubCommands([]);
+          setHubCommandsError("Komut geçmişi okunamadı (yetki veya bağlantı hatası).");
+        }
+      );
+      unsubDevice = onSnapshot(
+        doc(db, "devices", selectedUnit.hubMac),
+        (snap) => {
+          setLiveHubDoc(snap.exists() ? (snap.data() as LiveHubDeviceDoc) : null);
+        },
+        (err) => {
+          console.warn("[PurelyRemoteHub] device dinleme hatası:", err);
+          setDataError("Hub canlı bağlantı verisi okunamadı.");
+        }
+      );
     } else {
       setBleSensors([]);
       setLearnedCount(0);
       setLearnedIds(new Set());
+      setLearnedSignals([]);
+      setHubCommands([]);
+      setHubCommandsError(null);
+      setSensorEventsByMac({});
+      setSensorEventsError(null);
       setLiveHubDoc(null);
     }
 
@@ -809,9 +1095,227 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
       unsubScenarios();
       unsubBle();
       unsubLearned();
+      unsubCommands();
       unsubDevice();
     };
-  }, [selectedPropId, selectedUnit?.id, selectedUnit?.hubMac]);
+  }, [selectedPropId, selectedUnit?.id, selectedUnit?.hubMac, retryKey]);
+
+  // Persistent BLE sensor open/close & light event history (`devices/{hubMac}/ble/{sensorMac}/events`).
+  const sensorKeyList = bleSensors
+    .map((s) => `${s.id}:${s.name || ""}:${s.role || "balcony_window"}`)
+    .sort()
+    .join("|");
+
+  useEffect(() => {
+    const hubMac = selectedUnit?.hubMac;
+    if (!hubMac || bleSensors.length === 0) {
+      setSensorEventsByMac({});
+      setSensorEventsLoading(false);
+      setSensorEventsError(null);
+      return;
+    }
+
+    const db = getPurelyRemoteDb();
+    setSensorEventsLoading(true);
+    setSensorEventsError(null);
+    const activeMacs = new Set(bleSensors.map((s) => s.id));
+    setSensorEventsByMac((prev) => {
+      const next: Record<string, PersistedSensorEvent[]> = {};
+      for (const mac of activeMacs) {
+        if (prev[mac]) next[mac] = prev[mac];
+      }
+      return next;
+    });
+
+    const unsubs = bleSensors.map((sensor) => {
+      const q = query(
+        collection(db, "devices", hubMac, "ble", sensor.id, "events"),
+        orderBy("ts", "desc"),
+        limit(40)
+      );
+      return onSnapshot(
+        q,
+        (snap) => {
+          const rows: PersistedSensorEvent[] = snap.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            return {
+              id: `${sensor.id}_${d.id}`,
+              sensorMac: sensor.id,
+              sensorName: sensor.name || sensor.id,
+              role: (sensor.role || "balcony_window") as BleSensorRole,
+              type: typeof raw.type === "string" ? raw.type : "unknown",
+              value: typeof raw.value === "string" ? raw.value : String(raw.value ?? ""),
+              tsMs: toMillisSafe(raw.ts as Timestamp | number | string | null),
+            };
+          });
+          setSensorEventsByMac((prev) => ({ ...prev, [sensor.id]: rows }));
+          setSensorEventsLoading(false);
+        },
+        (err) => {
+          console.warn(`[PurelyRemoteHub] BLE event geçmişi hatası (${sensor.id}):`, err);
+          setSensorEventsError("Bazı sensörlerin kalıcı olay geçmişi okunamadı.");
+          setSensorEventsLoading(false);
+        }
+      );
+    });
+
+    return () => {
+      for (const u of unsubs) u();
+    };
+  }, [selectedUnit?.hubMac, sensorKeyList, retryKey]);
+
+  // Real-time transition tracker for the 1-week home test session (zero mock data).
+  useEffect(() => {
+    if (!selectedUnit) return;
+    const hubOnline = selectedUnit.hubMac ? Boolean(liveHubDoc?.online) : null;
+    const doors: Record<string, string> = {};
+    const lights: Record<string, string | null> = {};
+    const staleSensors: Record<string, boolean> = {};
+    for (const s of bleSensors) {
+      doors[s.id] = s.door;
+      lights[s.id] = s.light ?? null;
+      staleSensors[s.id] = getBleSignalHealth(s.rssi, s.lastSeen, nowMs).stale;
+    }
+    const acPower = Boolean(selectedUnit.hvacConfig?.power);
+    const tvPower = Boolean(selectedUnit.tvConfig?.power);
+    const temp =
+      typeof selectedUnit.climateState?.temperature === "number"
+        ? selectedUnit.climateState.temperature
+        : null;
+    const humidity =
+      typeof selectedUnit.climateState?.humidity === "number"
+        ? selectedUnit.climateState.humidity
+        : null;
+    const lastAction = selectedUnit.lastAutonomyAction?.reason ?? null;
+
+    const prev = prevSnapRef.current;
+    if (!prev || prev.unitId !== selectedUnit.id) {
+      prevSnapRef.current = {
+        unitId: selectedUnit.id,
+        hubOnline,
+        doors,
+        lights,
+        acPower,
+        tvPower,
+        temp,
+        humidity,
+        lastAction,
+        staleSensors,
+      };
+      return;
+    }
+
+    if (hubOnline !== null && prev.hubOnline !== null && hubOnline !== prev.hubOnline) {
+      pushTestEvent({
+        source: "hub",
+        label: hubOnline ? "Hub Çevrimiçi" : "Hub Çevrimdışı",
+        detail: selectedUnit.hubMac || "Comus IR Hub",
+        tone: hubOnline ? "good" : "danger",
+      });
+    }
+
+    for (const s of bleSensors) {
+      const sLabel = s.name || s.id;
+      const prevDoor = prev.doors[s.id];
+      if (prevDoor && prevDoor !== s.door) {
+        const doorTr =
+          s.door === "closed" ? "Kapandı" : s.door === "left_open" ? "Uzun Süre Açık" : "Açıldı";
+        pushTestEvent({
+          source: "sensor",
+          label: `${sLabel} ${doorTr}`,
+          detail: [
+            typeof s.tiltDeg === "number" ? `Eğim ${s.tiltDeg}°` : null,
+            typeof s.illuminanceLux === "number" ? `${s.illuminanceLux} lx` : null,
+            typeof s.rssi === "number" ? `${s.rssi} dBm` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ") || s.id,
+          tone: s.door === "closed" ? "good" : "warn",
+        });
+      }
+      const prevLight = prev.lights[s.id];
+      const currLight = s.light ?? null;
+      if (prevLight && currLight && prevLight !== currLight) {
+        const lTr = currLight === "dark" ? "Karanlık" : currLight === "dim" ? "Loş" : "Aydınlık";
+        pushTestEvent({
+          source: "sensor",
+          label: `${sLabel} Işık: ${lTr}`,
+          detail: typeof s.illuminanceLux === "number" ? `${s.illuminanceLux} lx` : "Işık sensörü",
+          tone: "info",
+        });
+      }
+      const prevStale = prev.staleSensors[s.id];
+      const currStale = staleSensors[s.id];
+      if (prevStale !== undefined && prevStale !== currStale) {
+        pushTestEvent({
+          source: "sensor",
+          label: currStale ? `${sLabel} Sinyal Kesildi` : `${sLabel} Sinyal Geri Geldi`,
+          detail: currStale ? "5 dk+ veri alınamadı" : typeof s.rssi === "number" ? `${s.rssi} dBm` : s.id,
+          tone: currStale ? "danger" : "good",
+        });
+      }
+    }
+
+    if (prev.acPower !== null && prev.acPower !== acPower) {
+      pushTestEvent({
+        source: "hvac",
+        label: acPower ? "Klima Açıldı" : "Klima Kapandı",
+        detail: acPower
+          ? `${selectedUnit.hvacConfig.targetTempC}°C · ${selectedUnit.hvacConfig.mode.toUpperCase()}`
+          : "Kapalı",
+        tone: acPower ? "info" : "good",
+      });
+    }
+
+    if (prev.tvPower !== null && prev.tvPower !== tvPower) {
+      pushTestEvent({
+        source: "tv",
+        label: tvPower ? "TV Açıldı" : "TV Kapandı",
+        detail: selectedUnit.tvConfig?.brand || "TV",
+        tone: "info",
+      });
+    }
+
+    if (prev.temp !== null && temp !== null && Math.abs(temp - prev.temp) >= 0.3) {
+      pushTestEvent({
+        source: "climate",
+        label: `Sıcaklık ${temp.toFixed(1)}°C`,
+        detail: `${prev.temp.toFixed(1)}°C → ${temp.toFixed(1)}°C`,
+        tone: "info",
+      });
+    }
+
+    if (prev.humidity !== null && humidity !== null && Math.abs(humidity - prev.humidity) >= 2) {
+      pushTestEvent({
+        source: "climate",
+        label: `Nem %${Math.round(humidity)}`,
+        detail: `%${Math.round(prev.humidity)} → %${Math.round(humidity)}`,
+        tone: "info",
+      });
+    }
+
+    if (lastAction && lastAction !== prev.lastAction) {
+      pushTestEvent({
+        source: "autonomy",
+        label: "Otonom Aksiyon",
+        detail: lastAction,
+        tone: "warn",
+      });
+    }
+
+    prevSnapRef.current = {
+      unitId: selectedUnit.id,
+      hubOnline,
+      doors,
+      lights,
+      acPower,
+      tvPower,
+      temp,
+      humidity,
+      lastAction,
+      staleSensors,
+    };
+  }, [selectedUnit, liveHubDoc, bleSensors, nowMs, pushTestEvent]);
 
   const callFn = async <TReq, TRes = Record<string, unknown>>(
     name: string,
@@ -1145,19 +1649,54 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="border-b border-[#C8C4B0] pb-4">
-        <div>
+      <div className="flex flex-col gap-3 border-b border-[#C8C4B0] pb-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
           <div className="text-xs uppercase tracking-widest text-[#3B6D11]">
-            IoT İklimlendirme · Comus IR Hub · Misafir QR Kumanda
+            Ev Testi · Comus IR Hub · Shelly BTHome Sensör · QR Kumanda
           </div>
           <h1 className="comus-serif text-3xl font-light text-[#2C2C1A] sm:text-4xl">
             Purely<em className="italic text-[#3B6D11]">RemoteHub</em>
           </h1>
           <p className="mt-1 text-sm font-light text-[#6B6B55]">
-            Her birim için canlı sıcaklık/nem, açık TV &amp; klima takibi, enerji kısıtlamaları, senaryolar ve mevcut QR kumanda yönetimi.
+            1 haftalık kesintisiz test için hub sağlığı, balkon kapısı sensörü, otonomi gecikmeleri, senaryolar ve canlı olay takibi.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            setDataError(null);
+            setRetryKey((k) => k + 1);
+          }}
+          className="comus-btn-ghost min-h-[44px] w-full shrink-0 sm:w-auto"
+        >
+          <RefreshCw className="h-4 w-4" />
+          <span>Bağlantıyı Yenile</span>
+        </button>
       </div>
+
+      {/* Live Connection / Firestore Error Banner */}
+      {dataError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6C4B0] bg-[#FFF4EE] px-4 py-3 text-xs text-[#9C4E24]"
+        >
+          <div className="flex min-w-0 items-center gap-2 font-medium">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span className="break-words">{dataError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDataError(null);
+              setRetryKey((k) => k + 1);
+            }}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-[#C1622F]/40 bg-white px-3 text-xs font-semibold text-[#9C4E24] hover:bg-[#F3E3D8]"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Tekrar Dene</span>
+          </button>
+        </div>
+      )}
 
       {/* Property Bar (1. Mülk / Tesis Seçimi — Silme destekli, manuel mülk ekleme kaldırıldı) */}
       <div className="comus-card space-y-3">
@@ -1165,7 +1704,12 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
           1. Mülk / Tesis Seçimi (Odalar aşağıda listelenir)
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {properties.length === 0 ? (
+          {propsLoading ? (
+            <div className="inline-flex min-h-[44px] items-center gap-2 text-xs text-[#6B6B55]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#3B6D11]" />
+              <span>Tesisler yükleniyor…</span>
+            </div>
+          ) : properties.length === 0 ? (
             <div className="text-xs text-[#6B6B55]">Henüz kayıtlı tesis bulunmuyor.</div>
           ) : (
             properties.map((p) => {
@@ -1204,106 +1748,6 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
         </div>
       </div>
 
-      {/* Property-Wide & Unit Real Energy Savings Card (% + kWh, no TL price input) */}
-      {(() => {
-        const totals = units.reduce(
-          (acc, u) => {
-            const s = u.energySavings;
-            if (!s) return acc;
-            return {
-              kwh: acc.kwh + (Number(s.estimatedSavedKwh) || 0),
-              door: acc.door + (Number(s.doorAutoOffCount) || 0),
-              unoccupied: acc.unoccupied + (Number(s.unoccupiedAutoOffCount) || 0),
-              checkout: acc.checkout + (Number(s.checkoutAutoOffCount) || 0),
-              timer: acc.timer + (Number(s.timerAutoOffCount) || 0),
-              scenario: acc.scenario + (Number(s.scenarioAutoOffCount) || 0),
-              clamp: acc.clamp + (Number(s.guardrailClampCount) || 0),
-              interventions: acc.interventions + (Number(s.totalInterventions) || 0),
-            };
-          },
-          { kwh: 0, door: 0, unoccupied: 0, checkout: 0, timer: 0, scenario: 0, clamp: 0, interventions: 0 }
-        );
-        // Conservative daily baseline HVAC+TV load per unit (14.4 kWh) for % ratio
-        const unitCount = Math.max(1, units.length);
-        const calcSavedPct = (savedKwh: number, count: number) => {
-          if (savedKwh <= 0) return 0;
-          const baseline = count * 14.4;
-          return Math.min(45, Math.max(1, Math.round((savedKwh / (savedKwh + baseline)) * 100)));
-        };
-        const propertySavedPct = calcSavedPct(totals.kwh, unitCount);
-        const unitKwh = Number(selectedUnit?.energySavings?.estimatedSavedKwh) || 0;
-        const unitSavedPct = calcSavedPct(unitKwh, 1);
-
-        return (
-          <div className="comus-card space-y-3">
-            <div>
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-[#3B6D11]">
-                Akıllı Kumanda &amp; Senaryo Enerji Tasarrufu
-              </div>
-              <div className="text-xs text-[#6B6B55]">
-                Gerçek otonom kapatma, zamanlayıcı ve sıcaklık kısıtı müdahalelerinden elde edilen enerji tasarrufu
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl border border-[#C0DD97] bg-[#EAF3DE] p-3.5">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
-                  Ortalama Tasarruf (Mülk)
-                </div>
-                <div className="mt-1 flex items-baseline gap-2">
-                  <span className="text-2xl font-bold text-[#2C2C1A]">
-                    %{propertySavedPct}
-                  </span>
-                  <span className="text-sm font-semibold text-[#3B6D11]">
-                    {totals.kwh.toFixed(2)} kWh
-                  </span>
-                </div>
-                <div className="mt-0.5 text-[11px] text-[#3B6D11]">
-                  {totals.kwh > 0
-                    ? `Enerji sarfiyatından %${propertySavedPct} tasarruf edildi · ${totals.interventions} müdahale`
-                    : "0 müdahale · senaryo bekleniyor"}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-[#C8C4B0] bg-[#F6F1E8] p-3.5">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B55]">
-                  Seçili Birim ({selectedUnit ? `Oda ${selectedUnit.roomNumber}` : "—"})
-                </div>
-                <div className="mt-1 flex items-baseline gap-2">
-                  <span className="text-2xl font-bold text-[#2C2C1A]">
-                    %{unitSavedPct}
-                  </span>
-                  <span className="text-sm font-semibold text-[#3B6D11]">
-                    {unitKwh.toFixed(2)} kWh
-                  </span>
-                </div>
-                <div className="mt-0.5 text-[11px] text-[#6B6B55]">
-                  {unitKwh > 0
-                    ? `Enerji sarfiyatından %${unitSavedPct} tasarruf edildi`
-                    : "Henüz birim tasarruf kaydı yok"}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-[#C8C4B0] bg-[#FFFCFA] p-3.5 text-[11px] text-[#6B6B55] space-y-1">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B55]">
-                  Müdahale Dağılımı
-                </div>
-                <div className="flex justify-between"><span>Kapı/Pencere Açık Kapatma:</span><strong className="text-[#2C2C1A]">{totals.door}</strong></div>
-                <div className="flex justify-between"><span>Boş Oda / Check-Out:</span><strong className="text-[#2C2C1A]">{totals.unoccupied + totals.checkout}</strong></div>
-                <div className="flex justify-between"><span>15–90 dk Oto Kapatma:</span><strong className="text-[#2C2C1A]">{totals.timer}</strong></div>
-                <div className="flex justify-between"><span>Senaryo &amp; Derece Kısıtı:</span><strong className="text-[#2C2C1A]">{totals.scenario + totals.clamp}</strong></div>
-              </div>
-            </div>
-
-            {totals.interventions === 0 && (
-              <p className="text-[11px] text-[#6B6B55]">
-                Henüz otonom kapatma veya kısıt kaydı oluşmadı; kapı sensörü, check-out, senaryolar veya 15–90 dk otomatik kapatma tetiklendikçe gerçek kWh ve yüzde (%) enerji tasarrufu burada anlık olarak birikecektir.
-              </p>
-            )}
-          </div>
-        );
-      })()}
-
       {/* Main Split: Live Units Grid + Config Panel */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Units Live Telemetry List — Sadece sensörlü/aktif oda kartları + açılır pencereli Mülk Ekle */}
@@ -1326,7 +1770,12 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
           </div>
 
           <div className="space-y-2.5 pt-1">
-            {units.length === 0 ? (
+            {unitsLoading ? (
+              <div className="flex items-center justify-center gap-2 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8] p-6 text-xs text-[#6B6B55]">
+                <Loader2 className="h-4 w-4 animate-spin text-[#3B6D11]" />
+                <span>Birimler yükleniyor…</span>
+              </div>
+            ) : units.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#C8C4B0] bg-[#F6F1E8] p-5 text-center text-xs text-[#6B6B55]">
                 Henüz birim eklenmedi. Yukarıdaki <strong>+ Mülk Ekle</strong> butonundan oda seçebilirsiniz.
               </div>
@@ -1335,19 +1784,58 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                 const active = u.id === selectedUnit?.id;
                 const acOn = Boolean(u.hvacConfig?.power);
                 const tvOn = Boolean(u.tvConfig?.power);
-                const cardSensors =
+                const liveSensorMap = active
+                  ? new Map(bleSensors.map((bs) => [bs.id, bs]))
+                  : null;
+                const cardSensors: {
+                  mac: string;
+                  name: string;
+                  role: BleSensorRole;
+                  protocol?: BleSensorProtocol;
+                  door: "open" | "closed" | "left_open";
+                  light?: "bright" | "dim" | "dark" | null;
+                  illuminanceLux?: number | null;
+                  tiltDeg?: number | null;
+                  battery?: number | null;
+                  rssi?: number | null;
+                  lastSeen?: Timestamp | null;
+                  lastDoorChangeAt?: Timestamp | null;
+                }[] =
                   u.sensorsSummary && u.sensorsSummary.length > 0
-                    ? u.sensorsSummary
+                    ? u.sensorsSummary.map((ss) => {
+                        const liveMatch = liveSensorMap?.get(ss.mac);
+                        return {
+                          ...ss,
+                          protocol: liveMatch?.protocol ?? ss.protocol,
+                          illuminanceLux: liveMatch?.illuminanceLux ?? ss.illuminanceLux ?? null,
+                          tiltDeg:
+                            typeof liveMatch?.tiltDeg === "number"
+                              ? liveMatch.tiltDeg
+                              : ss.tiltDeg ?? null,
+                          battery:
+                            typeof liveMatch?.battery === "number"
+                              ? liveMatch.battery
+                              : ss.battery ?? null,
+                          rssi:
+                            typeof liveMatch?.rssi === "number"
+                              ? liveMatch.rssi
+                              : ss.rssi ?? null,
+                          lastSeen: liveMatch?.lastSeen ?? null,
+                        };
+                      })
                     : active && bleSensors.length > 0
                       ? bleSensors.map((s) => ({
                           mac: s.id,
                           name: s.name || s.id,
                           role: (s.role || "balcony_window") as BleSensorRole,
+                          protocol: s.protocol,
                           door: s.door,
                           light: s.light ?? null,
+                          illuminanceLux: s.illuminanceLux ?? null,
                           tiltDeg: typeof s.tiltDeg === "number" ? s.tiltDeg : null,
                           battery: s.battery ?? null,
                           rssi: s.rssi ?? null,
+                          lastSeen: s.lastSeen ?? null,
                           lastDoorChangeAt: s.lastDoorChangeAt ?? null,
                         }))
                       : [];
@@ -1516,11 +2004,13 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                 <span className="opacity-85">· {s.tiltDeg}°</span>
                               )}
                               {typeof s.rssi === "number" && (() => {
-                                const h = getBleSignalHealth(s.rssi);
+                                const h = getBleSignalHealth(s.rssi, s.lastSeen, nowMs);
                                 return (
                                   <span className="ml-0.5 inline-flex items-center gap-1 opacity-85">
                                     <SignalBars level={h.level} tone={h.tone} />
-                                    <span className="text-[10px]">{h.range}</span>
+                                    <span className="text-[10px]">
+                                      {h.stale ? h.label : h.range}
+                                    </span>
                                   </span>
                                 );
                               })()}
@@ -1810,16 +2300,24 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                     <div className="text-[10px] uppercase tracking-wider text-[#6B6B55]">Bağlantı &amp; Menzil</div>
                     {(() => {
                       const hubOnline = Boolean(selectedUnit.hubMac && liveHubDoc?.online);
-                      const primarySensor = bleSensors[0] ?? null;
+                      const hubAge = formatRelativeAge(
+                        liveHubDoc?.lastSeen ?? liveHubDoc?.updatedAt ?? null,
+                        nowMs
+                      );
+                      const primarySensor =
+                        bleSensors.find((s) => (s.role || "balcony_window") === "balcony_window") ??
+                        bleSensors[0] ??
+                        null;
                       const health = primarySensor
-                        ? getBleSignalHealth(primarySensor.rssi, primarySensor.lastSeen)
+                        ? getBleSignalHealth(primarySensor.rssi, primarySensor.lastSeen, nowMs)
                         : null;
                       const sensorOnline = Boolean(hubOnline && primarySensor && health && !health.stale);
                       return (
                         <div className="mt-1 space-y-1 text-xs font-semibold">
                           <div className={`flex items-center gap-1.5 ${hubOnline ? "text-[#3B6D11]" : "text-[#9C4E24]"}`}>
                             <span
-                              className={`h-2 w-2 shrink-0 rounded-full ${hubOnline ? "bg-[#3B6D11]" : "bg-[#9C4E24]"}`}
+                              style={{ borderRadius: "9999px" }}
+                              className={`h-2 w-2 shrink-0 ${hubOnline ? "bg-[#3B6D11]" : "bg-[#9C4E24]"}`}
                             />
                             <span className="truncate">
                               {hubOnline
@@ -1827,9 +2325,17 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                 : "Hub Offline"}
                             </span>
                           </div>
+                          {hubAge.label && (
+                            <div className="text-[10px] font-normal text-[#6B6B55]">
+                              Hub son paket: {hubAge.label}
+                            </div>
+                          )}
                           {!primarySensor || !health ? (
                             <div className="flex items-center gap-1.5 text-[#6B6B55]">
-                              <span className="h-2 w-2 shrink-0 rounded-full bg-[#B8B2A0]" />
+                              <span
+                                style={{ borderRadius: "9999px" }}
+                                className="h-2 w-2 shrink-0 bg-[#B8B2A0]"
+                              />
                               <span>Sensör Yok</span>
                             </div>
                           ) : (
@@ -1908,23 +2414,24 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                 </div>
               )}
 
-              {/* Section Tabs — 6 Clear Touch-Friendly Controls */}
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {/* Section Tabs — 7 Clear Touch-Friendly Controls (Default: Canlı Test) */}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
                 {(
                   [
-                    ["autonomy", "Kısıtlar & Limitler", Sliders],
-                    ["comfort", "Konfor İklimlendirme", Thermometer],
-                    ["scenarios", "Senaryolar & BLE", Zap],
-                    ["devices", "Cihaz Tanımla", Radio],
-                    ["hardware", "Hub & IR Kütüphane", Tv],
-                    ["pwa_qr", "QR & PWA Ayarları", QrCode],
+                    ["test", "Canlı Test", Activity],
+                    ["autonomy", "Kısıtlar", Sliders],
+                    ["comfort", "Konfor", Thermometer],
+                    ["scenarios", "Senaryo & BLE", Zap],
+                    ["devices", "Cihazlar", Radio],
+                    ["hardware", "Hub & IR", Tv],
+                    ["pwa_qr", "QR & PWA", QrCode],
                   ] as const
                 ).map(([key, label, Icon]) => (
                   <button
                     key={key}
                     type="button"
                     onClick={() => setDetailTab(key)}
-                    className={`inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border px-2.5 text-center text-xs font-semibold transition ${
+                    className={`inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border px-2 text-center text-xs font-semibold transition ${
                       detailTab === key
                         ? "border-[#3B6D11] bg-[#3B6D11] text-white shadow-sm"
                         : "border-[#C8C4B0] bg-[#F6F1E8] text-[#2C2C1A] hover:bg-[#EAF3DE]"
@@ -1935,6 +2442,1046 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                   </button>
                 ))}
               </div>
+
+              {/* TAB 0: 1-Week Continuous Home Test Dashboard (Hub + Balcony Door Shelly Sensor + Live Checks + Real Event Log) */}
+              {detailTab === "test" && (() => {
+                const hubOnline = Boolean(selectedUnit.hubMac && liveHubDoc?.online);
+                const hubLastSeen = liveHubDoc?.lastSeen ?? liveHubDoc?.updatedAt ?? null;
+                const hubAge = formatRelativeAge(hubLastSeen, nowMs);
+                const hubSignal = getHubSignalLabel(liveHubDoc?.rssi);
+                const hubIp = liveHubDoc?.localIp || liveHubDoc?.ip || null;
+                const hubModeLabel = liveHubDoc?.hubMode || liveHubDoc?.mode || null;
+                const hubUptime = formatUptime(liveHubDoc?.uptimeSec ?? liveHubDoc?.uptime);
+                const hubHeapKb =
+                  typeof liveHubDoc?.freeHeap === "number" && Number.isFinite(liveHubDoc.freeHeap)
+                    ? Math.round(liveHubDoc.freeHeap / 1024)
+                    : null;
+
+                const orderedSensors = [...bleSensors].sort((a, b) => {
+                  const aBalcony = (a.role || "balcony_window") === "balcony_window" ? 0 : 1;
+                  const bBalcony = (b.role || "balcony_window") === "balcony_window" ? 0 : 1;
+                  return aBalcony - bBalcony;
+                });
+                const balconySensor =
+                  orderedSensors.find((s) => (s.role || "balcony_window") === "balcony_window") ??
+                  null;
+                const hasFreshSensor = orderedSensors.some(
+                  (s) => !getBleSignalHealth(s.rssi, s.lastSeen, nowMs).stale
+                );
+                const hasClimate =
+                  typeof selectedUnit.climateState?.temperature === "number" &&
+                  typeof selectedUnit.climateState?.humidity === "number";
+                const climateAge = formatRelativeAge(selectedUnit.climateState?.updatedAt, nowMs);
+                const hasDoorGuard = Boolean(selectedUnit.autonomy?.doorOpenAutoOffEnabled);
+                const activeScenarioCount = scenarios.filter((s) => s.enabled).length;
+                const checks: {
+                  id: string;
+                  title: string;
+                  detail: string;
+                  ok: boolean;
+                  warn?: boolean;
+                  targetTab: DetailTab;
+                  cta: string;
+                }[] = [
+                  {
+                    id: "hub",
+                    title: "Comus IR Hub Çevrimiçi",
+                    detail: selectedUnit.hubMac
+                      ? hubOnline
+                        ? `Bağlı · ${typeof liveHubDoc?.rssi === "number" ? `${liveHubDoc.rssi} dBm` : "RSSI bekleniyor"}${hubAge.label ? ` · ${hubAge.label}` : ""}`
+                        : `Çevrimdışı (${selectedUnit.hubMac})${hubAge.label ? ` · Son ${hubAge.label}` : ""}`
+                      : "Bu birime henüz hub eşlenmedi",
+                    ok: hubOnline,
+                    targetTab: "hardware",
+                    cta: "Hub & IR",
+                  },
+                  {
+                    id: "climate",
+                    title: "Hub Sıcaklık & Nem Telemetrisi",
+                    detail: hasClimate
+                      ? `${selectedUnit.climateState!.temperature!.toFixed(1)}°C · %${Math.round(selectedUnit.climateState!.humidity!)}${climateAge.label ? ` · ${climateAge.label}` : ""}`
+                      : "Hub'dan sıcaklık/nem verisi bekleniyor",
+                    ok: hasClimate,
+                    targetTab: "comfort",
+                    cta: "Konfor",
+                  },
+                  {
+                    id: "balcony",
+                    title: "Balkon Kapısı / Shelly Sensörü",
+                    detail: balconySensor
+                      ? (() => {
+                          const h = getBleSignalHealth(
+                            balconySensor.rssi,
+                            balconySensor.lastSeen,
+                            nowMs
+                          );
+                          return `${balconySensor.name || balconySensor.id} · ${
+                            balconySensor.door === "closed"
+                              ? "Kapalı"
+                              : balconySensor.door === "left_open"
+                                ? "Uzun Açık"
+                                : "Açık"
+                          } · ${h.label}${h.ageLabel ? ` (${h.ageLabel})` : ""}${
+                            typeof balconySensor.battery === "number"
+                              ? ` · Pil %${balconySensor.battery}`
+                              : ""
+                          }`;
+                        })()
+                      : orderedSensors.length > 0
+                        ? `${orderedSensors.length} sensör eşli (Balkon rolü atanmamış)`
+                        : "Henüz eşli BTHome / BLE sensörü yok",
+                    ok: Boolean(balconySensor && hasFreshSensor),
+                    warn: Boolean(orderedSensors.length > 0 && !hasFreshSensor),
+                    targetTab: "scenarios",
+                    cta: "BLE Eşle",
+                  },
+                  {
+                    id: "guard",
+                    title: "Kapı Açıkken Klima Koruması",
+                    detail: hasDoorGuard
+                      ? `Aktif · ${selectedUnit.autonomy.doorOpenDelaySec} sn gecikme sonrası kapatır`
+                      : "Kapalı — Balkon testi için açıp gecikme (sn) belirleyin",
+                    ok: hasDoorGuard,
+                    warn: !hasDoorGuard,
+                    targetTab: "autonomy",
+                    cta: "Kısıtlar",
+                  },
+                  {
+                    id: "ir",
+                    title: "Klima & TV IR Komut Hazırlığı",
+                    detail: `Klima: ${selectedUnit.hvacConfig.vendor} (${selectedUnit.hvacConfig.minTempC}–${selectedUnit.hvacConfig.maxTempC}°C) · ${learnedCount} kayıtlı IR tuş`,
+                    ok: Boolean(selectedUnit.hvacConfig.vendor && learnedCount > 0),
+                    warn: Boolean(selectedUnit.hvacConfig.vendor && learnedCount === 0),
+                    targetTab: "hardware",
+                    cta: "IR Ayarla",
+                  },
+                  {
+                    id: "automation",
+                    title: "Senaryo & Konfor Otomasyonu",
+                    detail: `${activeScenarioCount} aktif senaryo · Konfor iklimlendirme ${
+                      selectedUnit.comfortClimate?.enabled
+                        ? `Aktif (${selectedUnit.comfortClimate.targetTempC}°C ±${selectedUnit.comfortClimate.deviationC}°C)`
+                        : "Kapalı"
+                    }`,
+                    ok: activeScenarioCount > 0 || Boolean(selectedUnit.comfortClimate?.enabled),
+                    warn: activeScenarioCount === 0 && !selectedUnit.comfortClimate?.enabled,
+                    targetTab: "scenarios",
+                    cta: "Senaryolar",
+                  },
+                ];
+                const okCount = checks.filter((c) => c.ok).length;
+
+                const exportEventsCsv = () => {
+                  if (testEvents.length === 0) return;
+                  const rows = [
+                    ["TarihSaat", "Kaynak", "Olay", "Detay"].join(","),
+                    ...testEvents.map((ev) =>
+                      [
+                        new Date(ev.atMs).toISOString(),
+                        ev.source,
+                        `"${ev.label.replace(/"/g, '""')}"`,
+                        `"${ev.detail.replace(/"/g, '""')}"`,
+                      ].join(",")
+                    ),
+                  ];
+                  const blob = new Blob([`\uFEFF${rows.join("\n")}`], {
+                    type: "text/csv;charset=utf-8;",
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `purely-remote-test-${selectedUnit.roomNumber || "oda"}-${new Date()
+                    .toISOString()
+                    .slice(0, 10)}.csv`;
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  URL.revokeObjectURL(url);
+                  toast.success("Canlı test olay akışı CSV olarak indirildi.");
+                };
+
+                return (
+                  <div className="space-y-4">
+                    {/* Top Row: Hub Live Health + Environment & HVAC */}
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      {/* Hub Health Card */}
+                      <div className="space-y-3 rounded-xl border border-[#C8C4B0] bg-[#F6F1E8]/70 p-4 min-w-0">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                                hubOnline
+                                  ? "bg-[#EAF3DE] text-[#3B6D11]"
+                                  : "bg-[#F3E3D8] text-[#9C4E24]"
+                              }`}
+                            >
+                              {hubOnline ? <Wifi className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                                Comus IR Hub Durumu
+                              </div>
+                              <div className="text-sm font-bold text-[#2C2C1A]">
+                                {hubOnline ? "Çevrimiçi (Aktif)" : selectedUnit.hubMac ? "Çevrimdışı" : "Eşli Hub Yok"}
+                              </div>
+                            </div>
+                          </div>
+                          {selectedUnit.hubMac && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!navigator.clipboard) {
+                                  toast.error("Panoya kopyalama desteklenmiyor.");
+                                  return;
+                                }
+                                void navigator.clipboard
+                                  .writeText(selectedUnit.hubMac || "")
+                                  .then(() => {
+                                    setCopiedMac(true);
+                                    setTimeout(() => setCopiedMac(false), 1500);
+                                  })
+                                  .catch(() => toast.error("MAC adresi kopyalanamadı."));
+                              }}
+                              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#C8C4B0] bg-[#FFFCFA] px-2.5 font-mono text-[11px] text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                            >
+                              <span>{selectedUnit.hubMac}</span>
+                              {copiedMac ? (
+                                <Check className="h-3 w-3 text-[#3B6D11]" />
+                              ) : (
+                                <Copy className="h-3 w-3 text-[#6B6B55]" />
+                              )}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div className="rounded-lg border border-[#C8C4B0]/60 bg-[#FFFCFA] p-2.5 min-w-0">
+                            <div className="text-[10px] uppercase text-[#6B6B55]">Wi-Fi Sinyal</div>
+                            <div
+                              className={`mt-0.5 font-semibold ${
+                                hubSignal.tone === "good"
+                                  ? "text-[#3B6D11]"
+                                  : hubSignal.tone === "warn"
+                                    ? "text-[#9C4E24]"
+                                    : "text-[#B91C1C]"
+                              }`}
+                            >
+                              {typeof liveHubDoc?.rssi === "number"
+                                ? `${liveHubDoc.rssi} dBm · ${hubSignal.label}`
+                                : "—"}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#C8C4B0]/60 bg-[#FFFCFA] p-2.5 min-w-0">
+                            <div className="text-[10px] uppercase text-[#6B6B55]">Son Paket</div>
+                            <div className="mt-0.5 font-semibold text-[#2C2C1A]">
+                              {hubAge.label || "Bekleniyor"}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#C8C4B0]/60 bg-[#FFFCFA] p-2.5 min-w-0">
+                            <div className="text-[10px] uppercase text-[#6B6B55]">Firmware / Mod</div>
+                            <div className="mt-0.5 truncate font-semibold text-[#2C2C1A]">
+                              {liveHubDoc?.firmwareVersion || hubModeLabel || "—"}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#C8C4B0]/60 bg-[#FFFCFA] p-2.5 min-w-0">
+                            <div className="text-[10px] uppercase text-[#6B6B55]">IP / Kayıtlı IR</div>
+                            <div className="mt-0.5 truncate font-semibold text-[#2C2C1A]">
+                              {hubIp ? `${hubIp} · ` : ""}
+                              {learnedCount} tuş
+                            </div>
+                          </div>
+                        </div>
+
+                        {(hubUptime || hubHeapKb !== null || liveHubDoc?.state?.irLearningMode) && (
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#6B6B55]">
+                            {hubUptime && (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-[#FFFCFA] px-2 py-1 border border-[#C8C4B0]/60">
+                                <Clock className="h-3 w-3 text-[#3B6D11]" />
+                                Çalışma Süresi: <strong className="text-[#2C2C1A]">{hubUptime}</strong>
+                              </span>
+                            )}
+                            {hubHeapKb !== null && (
+                              <span className="rounded-md bg-[#FFFCFA] px-2 py-1 border border-[#C8C4B0]/60">
+                                Boş Bellek: <strong className="text-[#2C2C1A]">{hubHeapKb} KB</strong>
+                              </span>
+                            )}
+                            {liveHubDoc?.state?.irLearningMode && (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-[#FFF4EE] px-2 py-1 font-semibold text-[#9C4E24] border border-[#E6C4B0]">
+                                <Radio className="h-3 w-3 animate-pulse" />
+                                IR Öğrenme Aktif
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Environment & HVAC Live Card */}
+                      <div className="space-y-3 rounded-xl border border-[#C8C4B0] bg-[#F6F1E8]/70 p-4 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EAF3DE] text-[#3B6D11]">
+                              <Thermometer className="h-4 w-4" />
+                            </span>
+                            <div>
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                                Ortam &amp; İklimlendirme Özeti
+                              </div>
+                              <div className="text-sm font-bold text-[#2C2C1A]">
+                                {hasClimate
+                                  ? `${selectedUnit.climateState!.temperature!.toFixed(1)}°C · %${Math.round(selectedUnit.climateState!.humidity!)}`
+                                  : "Sıcaklık/nem bekleniyor"}
+                              </div>
+                            </div>
+                          </div>
+                          {climateAge.label && (
+                            <span className="text-[10.5px] text-[#6B6B55]">{climateAge.label}</span>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div className="rounded-lg border border-[#C8C4B0]/60 bg-[#FFFCFA] p-2.5 min-w-0">
+                            <div className="text-[10px] uppercase text-[#6B6B55]">Çiy Noktası</div>
+                            <div className="mt-0.5 font-semibold text-[#2C2C1A]">
+                              {typeof selectedUnit.climateState?.dewPoint === "number"
+                                ? `${selectedUnit.climateState.dewPoint.toFixed(1)}°C`
+                                : "—"}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#C8C4B0]/60 bg-[#FFFCFA] p-2.5 min-w-0">
+                            <div className="text-[10px] uppercase text-[#6B6B55]">Klima Durumu</div>
+                            <div
+                              className={`mt-0.5 truncate font-semibold ${
+                                selectedUnit.hvacConfig.power ? "text-[#3B6D11]" : "text-[#6B6B55]"
+                              }`}
+                            >
+                              {selectedUnit.hvacConfig.power
+                                ? `Açık · ${selectedUnit.hvacConfig.targetTempC}°C (${selectedUnit.hvacConfig.mode.toUpperCase()})`
+                                : "Kapalı"}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#C8C4B0]/60 bg-[#FFFCFA] p-2.5 min-w-0">
+                            <div className="text-[10px] uppercase text-[#6B6B55]">Kısıt Aralığı</div>
+                            <div className="mt-0.5 font-semibold text-[#2C2C1A]">
+                              {selectedUnit.hvacConfig.minTempC}–{selectedUnit.hvacConfig.maxTempC}°C · {selectedUnit.hvacConfig.maxFanSpeed}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#C8C4B0]/60 bg-[#FFFCFA] p-2.5 min-w-0">
+                            <div className="text-[10px] uppercase text-[#6B6B55]">TV / Özel Cihaz</div>
+                            <div className="mt-0.5 truncate font-semibold text-[#2C2C1A]">
+                              TV: {selectedUnit.tvConfig?.power ? "Açık" : "Kapalı"} ·{" "}
+                              {(selectedUnit.customDevices || []).length} cihaz
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg border border-[#C0DD97]/80 bg-[#EAF3DE]/60 px-3 py-2 text-[11px] text-[#2E590C]">
+                          Kapı koruması:{" "}
+                          <strong>
+                            {selectedUnit.autonomy?.doorOpenAutoOffEnabled
+                              ? `Açık (${selectedUnit.autonomy.doorOpenDelaySec} sn gecikme)`
+                              : "Kapalı"}
+                          </strong>{" "}
+                          · Konfor:{" "}
+                          <strong>
+                            {selectedUnit.comfortClimate?.enabled
+                              ? `${selectedUnit.comfortClimate.targetTempC}°C ±${selectedUnit.comfortClimate.deviationC}°C`
+                              : "Kapalı"}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Paired Sensors — Highlighted for Balcony Door Shelly BLU Door/Window Test */}
+                    <div className="space-y-3 rounded-xl border border-[#C8C4B0] bg-[#FFFCFA] p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#3B6D11]">
+                            Balkon Kapısı &amp; Eşli Shelly / BLE Sensörler ({orderedSensors.length})
+                          </div>
+                          <p className="text-xs text-[#6B6B55]">
+                            Kapı aç/kapa, eğim açısı, ortam ışığı (lux), pil ve canlı BLE sinyal sağlığı her 10 saniyede güncellenir.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDetailTab("scenarios")}
+                          className="comus-btn-ghost min-h-[44px] px-3 text-xs"
+                        >
+                          <Zap className="h-3.5 w-3.5" />
+                          <span>Sensör &amp; Senaryo Yönet</span>
+                        </button>
+                      </div>
+
+                      {orderedSensors.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-[#C8C4B0] bg-[#F6F1E8] p-5 text-center text-xs text-[#6B6B55]">
+                          Henüz eşli sensör görünmüyor. Balkon kapısındaki Shelly sensörü eklemek için{" "}
+                          <button
+                            type="button"
+                            onClick={() => setDetailTab("scenarios")}
+                            className="font-semibold text-[#3B6D11] underline"
+                          >
+                            Senaryo &amp; BLE
+                          </button>{" "}
+                          sekmesine geçip BTHome v2 ile 1 tıkla bağlayın.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                          {orderedSensors.map((s) => {
+                            const roleMeta = BLE_SENSOR_ROLES.find(
+                              (r) => r.id === (s.role || "balcony_window")
+                            );
+                            const isOpen = s.door === "open" || s.door === "left_open";
+                            const h = getBleSignalHealth(s.rssi, s.lastSeen, nowMs);
+                            const changeAge = formatRelativeAge(s.lastDoorChangeAt, nowMs);
+                            const lightAge = formatRelativeAge(s.lightUpdatedAt, nowMs);
+                            const lowBattery = typeof s.battery === "number" && s.battery < 20;
+                            return (
+                              <div
+                                key={s.id}
+                                className={`space-y-2.5 rounded-xl border p-3.5 min-w-0 ${
+                                  h.stale
+                                    ? "border-[#FCA5A5] bg-[#FEF2F2]"
+                                    : isOpen
+                                      ? "border-[#E6C4B0] bg-[#FFF4EE]"
+                                      : "border-[#C0DD97] bg-[#EAF3DE]/60"
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {isOpen ? (
+                                        <DoorOpen className="h-4 w-4 shrink-0 text-[#9C4E24]" />
+                                      ) : (
+                                        <DoorClosed className="h-4 w-4 shrink-0 text-[#3B6D11]" />
+                                      )}
+                                      <span className="truncate text-sm font-bold text-[#2C2C1A]">
+                                        {s.name || s.id}
+                                      </span>
+                                    </div>
+                                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#6B6B55]">
+                                      <span className="rounded bg-[#FFFCFA] px-1.5 py-0.5 font-semibold border border-[#C8C4B0]/60">
+                                        {roleMeta?.badge || "Balkon / Pencere"}
+                                      </span>
+                                      <span className="rounded bg-[#FFFCFA] px-1.5 py-0.5 font-semibold border border-[#C8C4B0]/60">
+                                        {s.protocol === "bthome" ? "BTHome v2" : s.protocol === "xiaomi" ? "Xiaomi" : "BLE"}
+                                      </span>
+                                      <span className="font-mono text-[10px]">{s.id}</span>
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-bold ${
+                                      isOpen
+                                        ? "bg-[#C1622F] text-white"
+                                        : "bg-[#3B6D11] text-white"
+                                    }`}
+                                  >
+                                    {s.door === "closed"
+                                      ? "KAPALI"
+                                      : s.door === "left_open"
+                                        ? "UZUN AÇIK"
+                                        : "AÇIK"}
+                                  </span>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                                  <div className="rounded-lg bg-[#FFFCFA] p-2 border border-[#C8C4B0]/50">
+                                    <div className="text-[10px] text-[#6B6B55]">Pil</div>
+                                    <div
+                                      className={`mt-0.5 inline-flex items-center gap-1 font-semibold ${
+                                        lowBattery ? "text-[#B91C1C]" : "text-[#2C2C1A]"
+                                      }`}
+                                    >
+                                      <Battery className="h-3.5 w-3.5 shrink-0" />
+                                      <span>{typeof s.battery === "number" ? `%${s.battery}` : "—"}</span>
+                                    </div>
+                                  </div>
+                                  <div className="rounded-lg bg-[#FFFCFA] p-2 border border-[#C8C4B0]/50">
+                                    <div className="text-[10px] text-[#6B6B55]">Eğim Açısı</div>
+                                    <div className="mt-0.5 font-semibold text-[#2C2C1A]">
+                                      {typeof s.tiltDeg === "number" ? `${s.tiltDeg}°` : "—"}
+                                    </div>
+                                  </div>
+                                  <div className="rounded-lg bg-[#FFFCFA] p-2 border border-[#C8C4B0]/50">
+                                    <div className="text-[10px] text-[#6B6B55]">Işık</div>
+                                    <div className="mt-0.5 truncate font-semibold text-[#2C2C1A]">
+                                      {typeof s.illuminanceLux === "number"
+                                        ? `${s.illuminanceLux} lx`
+                                        : s.light === "dark"
+                                          ? "Karanlık"
+                                          : s.light === "dim"
+                                            ? "Loş"
+                                            : s.light === "bright"
+                                              ? "Aydınlık"
+                                              : "—"}
+                                    </div>
+                                  </div>
+                                  <div className="rounded-lg bg-[#FFFCFA] p-2 border border-[#C8C4B0]/50">
+                                    <div className="text-[10px] text-[#6B6B55]">Son Değişim</div>
+                                    <div className="mt-0.5 truncate font-semibold text-[#2C2C1A]">
+                                      {changeAge.label || formatShortTime(s.lastDoorChangeAt) || "—"}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                  <div
+                                    className={`inline-flex items-center gap-1.5 font-semibold ${
+                                      h.tone === "good"
+                                        ? "text-[#3B6D11]"
+                                        : h.tone === "warn"
+                                          ? "text-[#9C4E24]"
+                                          : "text-[#B91C1C]"
+                                    }`}
+                                  >
+                                    <SignalBars level={h.level} tone={h.tone} />
+                                    <span>
+                                      {h.label} ({h.range})
+                                      {typeof s.rssi === "number" ? ` · ${s.rssi} dBm` : ""}
+                                    </span>
+                                  </div>
+                                  <span className="text-[#6B6B55]">
+                                    {h.ageLabel ? `Son sinyal: ${h.ageLabel}` : "Sinyal zamanı yok"}
+                                    {lightAge.label ? ` · Işık ${lightAge.label}` : ""}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 1-Week Test Readiness Checklist (Calculated purely from real live Firestore state) */}
+                    <div className="space-y-3 rounded-xl border border-[#C8C4B0] bg-[#F6F1E8]/70 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <ShieldCheck className="h-4 w-4 text-[#3B6D11]" />
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#2C2C1A]">
+                            7 Günlük Test Yapılandırma Kontrolü ({okCount}/{checks.length} Hazır)
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-[#6B6B55]">
+                          Gerçek canlı veriden otomatik hesaplanır
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {checks.map((c) => (
+                          <div
+                            key={c.id}
+                            className={`flex items-center justify-between gap-2 rounded-xl border p-3 min-w-0 ${
+                              c.ok
+                                ? "border-[#C0DD97] bg-[#FFFCFA]"
+                                : c.warn
+                                  ? "border-[#E6C4B0] bg-[#FFF4EE]"
+                                  : "border-[#FCA5A5] bg-[#FEF2F2]"
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-start gap-2">
+                              {c.ok ? (
+                                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#3B6D11]" />
+                              ) : (
+                                <AlertCircle
+                                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                                    c.warn ? "text-[#9C4E24]" : "text-[#B91C1C]"
+                                  }`}
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-semibold text-[#2C2C1A]">
+                                  {c.title}
+                                </div>
+                                <div className="break-words text-[11px] text-[#6B6B55]">
+                                  {c.detail}
+                                </div>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setDetailTab(c.targetTab)}
+                              className="inline-flex min-h-[38px] shrink-0 items-center rounded-lg border border-[#C8C4B0] bg-[#F6F1E8] px-2.5 text-[11px] font-semibold text-[#2C2C1A] hover:bg-[#EAF3DE] hover:text-[#3B6D11]"
+                            >
+                              {c.cta}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 1. Persistent BLE Sensor Open/Close & Light Event History (`devices/{hubMac}/ble/{mac}/events`) */}
+                    {(() => {
+                      const allPersistedEvents = Object.values(sensorEventsByMac)
+                        .flat()
+                        .sort((a, b) => (b.tsMs ?? 0) - (a.tsMs ?? 0));
+                      const filteredEvents = allPersistedEvents.filter((ev) => {
+                        if (sensorEventTypeFilter !== "all" && ev.type !== sensorEventTypeFilter) {
+                          return false;
+                        }
+                        if (sensorEventMacFilter !== "all" && ev.sensorMac !== sensorEventMacFilter) {
+                          return false;
+                        }
+                        return true;
+                      });
+                      const exportSensorHistoryCsv = () => {
+                        if (filteredEvents.length === 0) return;
+                        const rows = [
+                          ["TarihSaatUTC", "Sensor", "MAC", "Rol", "Tur", "Deger"].join(","),
+                          ...filteredEvents.map((ev) =>
+                            [
+                              ev.tsMs ? new Date(ev.tsMs).toISOString() : "",
+                              `"${ev.sensorName.replace(/"/g, '""')}"`,
+                              ev.sensorMac,
+                              ev.role,
+                              ev.type,
+                              ev.value,
+                            ].join(",")
+                          ),
+                        ];
+                        const blob = new Blob([`\uFEFF${rows.join("\n")}`], {
+                          type: "text/csv;charset=utf-8;",
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `purely-sensor-gecmis-${selectedUnit.roomNumber || "oda"}-${new Date()
+                          .toISOString()
+                          .slice(0, 10)}.csv`;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(url);
+                        toast.success("Sensör açık/kapalı geçmişi CSV olarak indirildi.");
+                      };
+
+                      return (
+                        <div className="space-y-3 rounded-xl border border-[#C8C4B0] bg-[#FFFCFA] p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#3B6D11]">
+                                Kalıcı Sensör Sinyal Geçmişi ({filteredEvents.length} kayıt)
+                              </div>
+                              <p className="text-[11px] text-[#6B6B55]">
+                                Doğrudan veritabanındaki <code className="text-[10.5px]">ble/events</code> kayıtlarından okunur — sayfa yenilense de geçmiş korunur.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={filteredEvents.length === 0}
+                              onClick={exportSensorHistoryCsv}
+                              className="comus-btn-ghost min-h-[44px] px-3 text-xs disabled:opacity-50"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              <span>CSV İndir</span>
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {(
+                              [
+                                ["door", "Açık / Kapalı"],
+                                ["light", "Işık"],
+                                ["all", "Tümü"],
+                              ] as const
+                            ).map(([k, lbl]) => (
+                              <button
+                                key={k}
+                                type="button"
+                                onClick={() => setSensorEventTypeFilter(k)}
+                                className={`min-h-[40px] rounded-lg border px-3 text-xs font-semibold transition ${
+                                  sensorEventTypeFilter === k
+                                    ? "border-[#3B6D11] bg-[#3B6D11] text-white"
+                                    : "border-[#C8C4B0] bg-[#F6F1E8] text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                            {orderedSensors.length > 1 && (
+                              <select
+                                aria-label="Sensör filtresi"
+                                value={sensorEventMacFilter}
+                                onChange={(e) => setSensorEventMacFilter(e.target.value)}
+                                className="comus-input min-h-[40px] w-auto min-w-[160px] text-xs"
+                              >
+                                <option value="all">Tüm Sensörler</option>
+                                {orderedSensors.map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.name || s.id}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+
+                          {sensorEventsError && (
+                            <div className="rounded-lg border border-[#E6C4B0] bg-[#FFF4EE] px-3 py-2 text-xs text-[#9C4E24]">
+                              {sensorEventsError}
+                            </div>
+                          )}
+
+                          {sensorEventsLoading && allPersistedEvents.length === 0 ? (
+                            <div className="flex items-center justify-center gap-2 py-5 text-xs text-[#6B6B55]">
+                              <Loader2 className="h-4 w-4 animate-spin text-[#3B6D11]" />
+                              <span>Sensör sinyal geçmişi yükleniyor…</span>
+                            </div>
+                          ) : filteredEvents.length === 0 ? (
+                            <div className="rounded-xl border border-dashed border-[#C8C4B0] bg-[#F6F1E8] p-4 text-center text-xs text-[#6B6B55]">
+                              Bu filtreye uygun kayıtlı sensör sinyali bulunamadı.
+                            </div>
+                          ) : (
+                            <div className="max-h-[320px] space-y-1.5 overflow-y-auto pr-1">
+                              {filteredEvents.map((ev) => {
+                                const isDoor = ev.type === "door";
+                                const isOpen = ev.value === "open" || ev.value === "left_open";
+                                const valLabel = isDoor
+                                  ? ev.value === "closed"
+                                    ? "KAPALI"
+                                    : ev.value === "left_open"
+                                      ? "UZUN AÇIK"
+                                      : "AÇIK"
+                                  : ev.value === "dark"
+                                    ? "KARANLIK"
+                                    : ev.value === "dim"
+                                      ? "LOŞ"
+                                      : ev.value === "bright"
+                                        ? "AYDINLIK"
+                                        : ev.value.toUpperCase();
+                                const age = formatRelativeAge(ev.tsMs, nowMs).label;
+                                return (
+                                  <div
+                                    key={ev.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C8C4B0]/60 bg-[#F6F1E8]/70 px-3 py-2 text-xs"
+                                  >
+                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                      <span className="font-mono text-[10.5px] font-semibold text-[#2C2C1A]">
+                                        {formatDateTimeShort(ev.tsMs)}
+                                      </span>
+                                      <span
+                                        className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                          isDoor
+                                            ? isOpen
+                                              ? "bg-[#C1622F] text-white"
+                                              : "bg-[#3B6D11] text-white"
+                                            : "bg-[#EDF2FA] text-[#2C3E66]"
+                                        }`}
+                                      >
+                                        {valLabel}
+                                      </span>
+                                      <span className="truncate font-medium text-[#2C2C1A]">
+                                        {ev.sensorName}
+                                      </span>
+                                    </div>
+                                    <span className="text-[11px] text-[#6B6B55]">
+                                      {age || "—"}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* 2. IR Receiver Listening Status & Captured / Learned IR Signals (`devices/{hubMac}/learned`) */}
+                    <div className="space-y-3 rounded-xl border border-[#C8C4B0] bg-[#FFFCFA] p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#2C2C1A]">
+                              IR Alıcı &amp; Yakalanan Sinyaller ({learnedSignals.length})
+                            </span>
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                liveHubDoc?.state?.irLearningMode
+                                  ? "bg-[#C1622F] text-white animate-pulse"
+                                  : "bg-[#EDE8DE] text-[#6B6B55]"
+                              }`}
+                            >
+                              {liveHubDoc?.state?.irLearningMode
+                                ? "Dinleme Modu Aktif"
+                                : "Pasif IR Kayıt Yok"}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-[#6B6B55]">
+                            Mevcut hub yazılımı ve arka uç yalnızca <code className="text-[10.5px]">ble</code>, <code className="text-[10.5px]">commands</code> ve <code className="text-[10.5px]">learned</code> koleksiyonlarını tutuyor. Kumandalardan 7/24 pasif IR sinyali yakalamak için Tasmota/Berry scripti ve arka uçta yeni bir <code className="text-[10.5px]">ir_events</code> akışı gerekir. Aşağıda hub&apos;a kaydedilmiş gerçek IR sinyalleri yer alır.
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap gap-2">
+                          {liveHubDoc?.state?.irLearningMode ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                void runAction("IR dinleme modu kapatıldı.", async () => {
+                                  await callFn("sendManagerCommand", {
+                                    propertyId: selectedPropId,
+                                    unitId: selectedUnit.id,
+                                    action: { type: "ir_learn_stop" },
+                                  });
+                                })
+                              }
+                              className="comus-btn-terracotta min-h-[44px] px-3 text-xs"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              <span>Dinlemeyi Durdur</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy || !selectedUnit.hubMac}
+                              onClick={() =>
+                                void runAction(
+                                  "Hub IR alıcısı dinleme moduna alındı. Fiziksel kumandadan bir tuşa basın.",
+                                  async () => {
+                                    await callFn("sendManagerCommand", {
+                                      propertyId: selectedPropId,
+                                      unitId: selectedUnit.id,
+                                      action: {
+                                        type: "ir_learn_start",
+                                        buttonName: recBtnId.trim() || "test_ir",
+                                        category: recCategory,
+                                        label: recBtnLabel.trim() || "Test IR Sinyali",
+                                      },
+                                    });
+                                  }
+                                )
+                              }
+                              className="comus-btn-primary min-h-[44px] px-3 text-xs"
+                            >
+                              <Radio className="h-3.5 w-3.5" />
+                              <span>IR Dinlemeyi Başlat</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {learnedSignals.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-[#C8C4B0] bg-[#F6F1E8] p-4 text-center text-xs text-[#6B6B55]">
+                          Henüz kaydedilmiş IR sinyali yok. Yukarıdan <strong>IR Dinlemeyi Başlat</strong> diyerek kumandadan sinyal yakalayabilir veya <strong>Hub &amp; IR</strong> sekmesinden TV kütüphanesi yükleyebilirsiniz.
+                        </div>
+                      ) : (
+                        <div className="max-h-[300px] space-y-2 overflow-y-auto pr-1">
+                          {learnedSignals.map((sig) => {
+                            const isRawOpen = expandedRawIrId === sig.id;
+                            return (
+                              <div
+                                key={sig.id}
+                                className="space-y-1.5 rounded-lg border border-[#C8C4B0]/60 bg-[#F6F1E8]/70 px-3 py-2 text-xs"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0 space-y-0.5">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-semibold text-[#2C2C1A]">{sig.label}</span>
+                                      <span className="rounded bg-[#FFFCFA] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#6B6B55] border border-[#C8C4B0]/60">
+                                        {sig.category}
+                                      </span>
+                                      {sig.protocol && (
+                                        <span className="rounded bg-[#EAF3DE] px-1.5 py-0.5 text-[10px] font-bold text-[#3B6D11]">
+                                          {sig.protocol}
+                                          {sig.bits ? ` · ${sig.bits}b` : ""}
+                                        </span>
+                                      )}
+                                      {sig.data && (
+                                        <code className="rounded bg-[#FFFCFA] px-1.5 py-0.5 font-mono text-[10.5px] text-[#2C2C1A] border border-[#C8C4B0]/60">
+                                          {sig.data}
+                                        </code>
+                                      )}
+                                    </div>
+                                    <div className="text-[10.5px] text-[#6B6B55]">
+                                      ID: <span className="font-mono">{sig.id}</span>
+                                      {sig.learnedAtMs
+                                        ? ` · Yakalama: ${formatDateTimeShort(sig.learnedAtMs)}`
+                                        : ""}
+                                    </div>
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-1.5">
+                                    {sig.rawString && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedRawIrId(isRawOpen ? null : sig.id)
+                                        }
+                                        className="comus-btn-ghost min-h-[38px] px-2.5 text-[11px]"
+                                      >
+                                        {isRawOpen ? "Raw Gizle" : "Raw"}
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void runAction(`${sig.label} IR testi gönderildi.`, async () => {
+                                          await callFn("sendManagerCommand", {
+                                            propertyId: selectedPropId,
+                                            unitId: selectedUnit.id,
+                                            action: {
+                                              type: "ir_send_learned",
+                                              buttonName: sig.id,
+                                            },
+                                          });
+                                        })
+                                      }
+                                      className="comus-btn-ghost min-h-[38px] px-2.5 text-[11px]"
+                                    >
+                                      Test Gönder
+                                    </button>
+                                  </div>
+                                </div>
+                                {isRawOpen && sig.rawString && (
+                                  <pre className="max-h-24 overflow-auto break-all whitespace-pre-wrap rounded bg-[#FFFCFA] p-2 font-mono text-[10px] text-[#2C2C1A] border border-[#C8C4B0]/60">
+                                    {sig.rawString}
+                                  </pre>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 3. Outgoing IR Command History (`devices/{hubMac}/commands`) */}
+                    <div className="space-y-3 rounded-xl border border-[#C8C4B0] bg-[#FFFCFA] p-4">
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-[#2C2C1A]">
+                          Son Gönderilen IR Komutları ({hubCommands.length})
+                        </div>
+                        <p className="text-[11px] text-[#6B6B55]">
+                          Hub&apos;a iletilen son 25 klima/TV komutu, kaynağı ve onay/hata durumu (<code className="text-[10.5px]">commands</code>).
+                        </p>
+                      </div>
+
+                      {hubCommandsError && (
+                        <div className="rounded-lg border border-[#E6C4B0] bg-[#FFF4EE] px-3 py-2 text-xs text-[#9C4E24]">
+                          {hubCommandsError}
+                        </div>
+                      )}
+
+                      {hubCommands.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-[#C8C4B0] bg-[#F6F1E8] p-4 text-center text-xs text-[#6B6B55]">
+                          Henüz komut kaydı görünmüyor.
+                        </div>
+                      ) : (
+                        <div className="max-h-[260px] space-y-1.5 overflow-y-auto pr-1">
+                          {hubCommands.map((cmd) => {
+                            const ok = cmd.status === "done" && cmd.hubAcked !== false;
+                            const p = cmd.payload || {};
+                            const summary =
+                              cmd.type === "ir_hvac"
+                                ? p.power === false
+                                  ? "Klima KAPAT"
+                                  : `Klima ${String(p.mode || "").toUpperCase()} ${p.tempC ?? ""}°C`
+                                : typeof p.buttonName === "string"
+                                  ? `${p.buttonName}${typeof p.data === "string" ? ` (${p.data})` : ""}`
+                                  : cmd.type;
+                            return (
+                              <div
+                                key={cmd.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C8C4B0]/60 bg-[#F6F1E8]/70 px-3 py-2 text-xs"
+                              >
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                  <span className="font-mono text-[10.5px] text-[#6B6B55]">
+                                    {formatDateTimeShort(cmd.createdAtMs)}
+                                  </span>
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                      ok
+                                        ? "bg-[#EAF3DE] text-[#3B6D11]"
+                                        : "bg-[#FEF2F2] text-[#B91C1C]"
+                                    }`}
+                                  >
+                                    {ok ? "OK" : cmd.status}
+                                  </span>
+                                  <span className="rounded bg-[#FFFCFA] px-1.5 py-0.5 text-[10px] font-semibold text-[#6B6B55] border border-[#C8C4B0]/60">
+                                    {cmd.source}
+                                  </span>
+                                  <span className="font-semibold text-[#2C2C1A]">{summary}</span>
+                                </div>
+                                <span className="break-words text-[10.5px] text-[#6B6B55]">
+                                  {typeof cmd.roundtripMs === "number" ? `${cmd.roundtripMs} ms` : ""}
+                                  {typeof cmd.attempts === "number" && cmd.attempts > 1
+                                    ? ` · ${cmd.attempts} deneme`
+                                    : ""}
+                                  {cmd.error ? ` · ${cmd.error}` : ""}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Real-Time Session Event Log (Zero mock data — records real transitions while open) */}
+                    <div className="space-y-3 rounded-xl border border-[#C8C4B0] bg-[#FFFCFA] p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#2C2C1A]">
+                            Canlı Olay Akışı (Bu Oturum · {testEvents.length} kayıt)
+                          </div>
+                          <p className="text-[11px] text-[#6B6B55]">
+                            Bu ekran açıkken gerçekleşen kapı aç/kapa, hub bağlantı, sıcaklık/nem ve otonom aksiyon değişimlerini kaydeder. Sayfa yenilendiğinde sıfırlanır.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={testEvents.length === 0}
+                            onClick={exportEventsCsv}
+                            className="comus-btn-ghost min-h-[44px] px-3 text-xs disabled:opacity-50"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>CSV İndir</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={testEvents.length === 0}
+                            onClick={() => setTestEvents([])}
+                            className="comus-btn-ghost min-h-[44px] px-3 text-xs disabled:opacity-50"
+                          >
+                            Temizle
+                          </button>
+                        </div>
+                      </div>
+
+                      {testEvents.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-[#C8C4B0] bg-[#F6F1E8] p-4 text-center text-xs text-[#6B6B55]">
+                          Henüz canlı değişim yakalanmadı. Test için balkon kapısını açıp kapatabilir veya hub bağlantı durumunu gözlemleyebilirsiniz.
+                        </div>
+                      ) : (
+                        <div className="max-h-[280px] space-y-1.5 overflow-y-auto pr-1">
+                          {testEvents.map((ev) => (
+                            <div
+                              key={ev.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C8C4B0]/60 bg-[#F6F1E8]/70 px-3 py-2 text-xs"
+                            >
+                              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                <span className="font-mono text-[10.5px] text-[#6B6B55]">
+                                  {formatClockTime(ev.atMs)}
+                                </span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                    ev.tone === "good"
+                                      ? "bg-[#EAF3DE] text-[#3B6D11]"
+                                      : ev.tone === "warn"
+                                        ? "bg-[#F3E3D8] text-[#9C4E24]"
+                                        : ev.tone === "danger"
+                                          ? "bg-[#FEF2F2] text-[#B91C1C]"
+                                          : "bg-[#EDF2FA] text-[#2C3E66]"
+                                  }`}
+                                >
+                                  {ev.source}
+                                </span>
+                                <span className="font-semibold text-[#2C2C1A]">{ev.label}</span>
+                              </div>
+                              <span className="break-words text-[11px] text-[#6B6B55]">{ev.detail}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* TAB 1: Energy Guardrails & Autonomous Limits */}
               {detailTab === "autonomy" && (
@@ -1992,31 +3539,214 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                   </div>
 
                   <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                      İzin Verilen Klima Modları
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {(
+                        [
+                          ["cool", "Soğutma"],
+                          ["heat", "Isıtma"],
+                          ["auto", "Otomatik"],
+                          ["dry", "Nem Alma"],
+                          ["fan", "Fan"],
+                        ] as const
+                      ).map(([modeKey, modeLabel]) => {
+                        const checked = editHvac.allowedModes.includes(modeKey);
+                        return (
+                          <button
+                            key={modeKey}
+                            type="button"
+                            onClick={() => {
+                              const nextModes = checked
+                                ? editHvac.allowedModes.filter((m) => m !== modeKey)
+                                : [...editHvac.allowedModes, modeKey];
+                              if (!nextModes.some((m) => m !== "off")) {
+                                toast.error("En az bir aktif klima modu seçili olmalıdır.");
+                                return;
+                              }
+                              setEditHvac({ ...editHvac, allowedModes: nextModes });
+                            }}
+                            className={`min-h-[44px] rounded-xl border px-3.5 text-xs font-semibold transition ${
+                              checked
+                                ? "border-[#3B6D11] bg-[#3B6D11] text-white"
+                                : "border-[#C8C4B0] bg-[#FFFCFA] text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                            }`}
+                          >
+                            {modeLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-4 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
                     <ToggleLine
                       label="Turbo / Maksimum Performansa İzin Ver"
                       checked={editHvac.allowTurbo}
                       onChange={(v) => setEditHvac({ ...editHvac, allowTurbo: v })}
                     />
-                    <ToggleLine
-                      label={`Kapı/Pencere Açıkken Klimayı Kapat (${editAutonomy.doorOpenDelaySec} sn)`}
-                      checked={editAutonomy.doorOpenAutoOffEnabled}
-                      onChange={(v) => setEditAutonomy({ ...editAutonomy, doorOpenAutoOffEnabled: v })}
-                    />
-                    <ToggleLine
-                      label={`Check-In Karşılama Modu (${editAutonomy.welcomeTargetTempC}°C)`}
-                      checked={editAutonomy.welcomeModeEnabled}
-                      onChange={(v) => setEditAutonomy({ ...editAutonomy, welcomeModeEnabled: v })}
-                    />
-                    <ToggleLine
-                      label={`Boş Oda Otomatik Klima & TV Kapat (${editAutonomy.unoccupiedTimeoutMinutes} dk)`}
-                      checked={editAutonomy.unoccupiedAutoOffEnabled}
-                      onChange={(v) => setEditAutonomy({ ...editAutonomy, unoccupiedAutoOffEnabled: v })}
-                    />
-                    <ToggleLine
-                      label="Check-Out Saatinde Klima & TV Kapat"
-                      checked={editAutonomy.checkoutAutoPowerOff}
-                      onChange={(v) => setEditAutonomy({ ...editAutonomy, checkoutAutoPowerOff: v })}
-                    />
+
+                    <div className="space-y-2 border-t border-[#C8C4B0]/50 pt-3">
+                      <ToggleLine
+                        label={`Kapı/Pencere Açıkken Klimayı Kapat (${editAutonomy.doorOpenDelaySec} sn)`}
+                        checked={editAutonomy.doorOpenAutoOffEnabled}
+                        onChange={(v) => setEditAutonomy({ ...editAutonomy, doorOpenAutoOffEnabled: v })}
+                      />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[10, 30, 60, 120, 180, 300].map((sec) => (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() =>
+                              setEditAutonomy({ ...editAutonomy, doorOpenDelaySec: sec })
+                            }
+                            className={`min-h-[40px] rounded-lg border px-2.5 text-xs font-semibold transition ${
+                              editAutonomy.doorOpenDelaySec === sec
+                                ? "border-[#3B6D11] bg-[#3B6D11] text-white"
+                                : "border-[#C8C4B0] bg-[#FFFCFA] text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                            }`}
+                          >
+                            {sec} sn
+                          </button>
+                        ))}
+                        <input
+                          type="number"
+                          aria-label="Kapı açık gecikme süresi (saniye)"
+                          min={0}
+                          max={600}
+                          value={editAutonomy.doorOpenDelaySec}
+                          onChange={(e) =>
+                            setEditAutonomy({
+                              ...editAutonomy,
+                              doorOpenDelaySec: Math.min(
+                                600,
+                                Math.max(0, Number(e.target.value) || 0)
+                              ),
+                            })
+                          }
+                          className="comus-input min-h-[40px] w-24"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 border-t border-[#C8C4B0]/50 pt-3">
+                      <ToggleLine
+                        label={`Check-In Karşılama Modu (${editAutonomy.welcomeTargetTempC}°C)`}
+                        checked={editAutonomy.welcomeModeEnabled}
+                        onChange={(v) => setEditAutonomy({ ...editAutonomy, welcomeModeEnabled: v })}
+                      />
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <div>
+                          <label className="comus-label">Hedef °C</label>
+                          <input
+                            type="number"
+                            min={editHvac.minTempC}
+                            max={editHvac.maxTempC}
+                            value={editAutonomy.welcomeTargetTempC}
+                            onChange={(e) =>
+                              setEditAutonomy({
+                                ...editAutonomy,
+                                welcomeTargetTempC: Math.min(
+                                  editHvac.maxTempC,
+                                  Math.max(editHvac.minTempC, Number(e.target.value) || 23)
+                                ),
+                              })
+                            }
+                            className="comus-input min-h-[44px]"
+                          />
+                        </div>
+                        <div>
+                          <label className="comus-label">Mod</label>
+                          <select
+                            value={editAutonomy.welcomeMode}
+                            onChange={(e) =>
+                              setEditAutonomy({
+                                ...editAutonomy,
+                                welcomeMode: e.target.value as Exclude<HvacMode, "off">,
+                              })
+                            }
+                            className="comus-input min-h-[44px]"
+                          >
+                            <option value="cool">Soğutma</option>
+                            <option value="heat">Isıtma</option>
+                            <option value="auto">Otomatik</option>
+                            <option value="dry">Nem Alma</option>
+                            <option value="fan">Fan</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="comus-label">Ön Çalışma (dk)</label>
+                          <input
+                            type="number"
+                            min={5}
+                            max={180}
+                            value={editAutonomy.welcomeLeadMinutes}
+                            onChange={(e) =>
+                              setEditAutonomy({
+                                ...editAutonomy,
+                                welcomeLeadMinutes: Math.min(
+                                  180,
+                                  Math.max(5, Number(e.target.value) || 30)
+                                ),
+                              })
+                            }
+                            className="comus-input min-h-[44px]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 border-t border-[#C8C4B0]/50 pt-3">
+                      <ToggleLine
+                        label={`Boş Oda Otomatik Klima & TV Kapat (${editAutonomy.unoccupiedTimeoutMinutes} dk)`}
+                        checked={editAutonomy.unoccupiedAutoOffEnabled}
+                        onChange={(v) => setEditAutonomy({ ...editAutonomy, unoccupiedAutoOffEnabled: v })}
+                      />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[15, 30, 45, 60, 90, 120].map((mins) => (
+                          <button
+                            key={mins}
+                            type="button"
+                            onClick={() =>
+                              setEditAutonomy({ ...editAutonomy, unoccupiedTimeoutMinutes: mins })
+                            }
+                            className={`min-h-[40px] rounded-lg border px-2.5 text-xs font-semibold transition ${
+                              editAutonomy.unoccupiedTimeoutMinutes === mins
+                                ? "border-[#3B6D11] bg-[#3B6D11] text-white"
+                                : "border-[#C8C4B0] bg-[#FFFCFA] text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                            }`}
+                          >
+                            {mins} dk
+                          </button>
+                        ))}
+                        <input
+                          type="number"
+                          aria-label="Boş oda kapatma süresi (dakika)"
+                          min={5}
+                          max={360}
+                          value={editAutonomy.unoccupiedTimeoutMinutes}
+                          onChange={(e) =>
+                            setEditAutonomy({
+                              ...editAutonomy,
+                              unoccupiedTimeoutMinutes: Math.min(
+                                360,
+                                Math.max(5, Number(e.target.value) || 45)
+                              ),
+                            })
+                          }
+                          className="comus-input min-h-[40px] w-24"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="border-t border-[#C8C4B0]/50 pt-3">
+                      <ToggleLine
+                        label="Check-Out Saatinde Klima & TV Kapat"
+                        checked={editAutonomy.checkoutAutoPowerOff}
+                        onChange={(v) => setEditAutonomy({ ...editAutonomy, checkoutAutoPowerOff: v })}
+                      />
+                    </div>
                   </div>
 
                   <button
@@ -3103,7 +4833,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                       {typeof s.battery === "number" && <span>· Pil %{s.battery}</span>}
                                     </div>
                                     {(() => {
-                                      const h = getBleSignalHealth(s.rssi, s.lastSeen);
+                                      const h = getBleSignalHealth(s.rssi, s.lastSeen, nowMs);
                                       return (
                                         <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] opacity-95">
                                           <SignalBars level={h.level} tone={h.tone} />
@@ -3635,6 +5365,109 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                   {dev.automation?.scheduleEnabled ? "✓" : ""}
                                 </button>
                               </div>
+                              <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-3">
+                                <div>
+                                  <label className="comus-label !mb-1">Gün Batımı Kapanış</label>
+                                  <input
+                                    type="time"
+                                    disabled={busy}
+                                    value={dev.automation?.sunsetOffTime || "23:30"}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (!val) return;
+                                      void runAction(
+                                        `${dev.name} gün batımı kapanış saati güncellendi.`,
+                                        async () => {
+                                          await callFn("updateCustomDeviceAutomation", {
+                                            propertyId: selectedPropId,
+                                            unitId: selectedUnit.id,
+                                            deviceId: dev.id,
+                                            automation: {
+                                              sunsetOnEnabled: Boolean(dev.automation?.sunsetOnEnabled),
+                                              sunsetOffTime: val,
+                                              sensorLightAutoEnabled: Boolean(dev.automation?.sensorLightAutoEnabled),
+                                              scheduleEnabled: Boolean(dev.automation?.scheduleEnabled),
+                                              scheduleStartTime: dev.automation?.scheduleStartTime ?? "18:00",
+                                              scheduleEndTime: dev.automation?.scheduleEndTime ?? "23:30",
+                                            },
+                                          });
+                                        }
+                                      );
+                                    }}
+                                    className="comus-input min-h-[44px]"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="comus-label !mb-1">Program Başlangıç</label>
+                                  <input
+                                    type="time"
+                                    disabled={busy}
+                                    value={dev.automation?.scheduleStartTime || "18:00"}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (!val) return;
+                                      void runAction(
+                                        `${dev.name} başlangıç saati güncellendi.`,
+                                        async () => {
+                                          await callFn("updateCustomDeviceAutomation", {
+                                            propertyId: selectedPropId,
+                                            unitId: selectedUnit.id,
+                                            deviceId: dev.id,
+                                            automation: {
+                                              sunsetOnEnabled: Boolean(dev.automation?.sunsetOnEnabled),
+                                              sunsetOffTime: dev.automation?.sunsetOffTime ?? "23:30",
+                                              sensorLightAutoEnabled: Boolean(dev.automation?.sensorLightAutoEnabled),
+                                              scheduleEnabled: Boolean(dev.automation?.scheduleEnabled),
+                                              scheduleStartTime: val,
+                                              scheduleEndTime: dev.automation?.scheduleEndTime ?? "23:30",
+                                            },
+                                          });
+                                        }
+                                      );
+                                    }}
+                                    className="comus-input min-h-[44px]"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="comus-label !mb-1">Program Bitiş</label>
+                                  <input
+                                    type="time"
+                                    disabled={busy}
+                                    value={dev.automation?.scheduleEndTime || "23:30"}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (!val) return;
+                                      void runAction(
+                                        `${dev.name} bitiş saati güncellendi.`,
+                                        async () => {
+                                          await callFn("updateCustomDeviceAutomation", {
+                                            propertyId: selectedPropId,
+                                            unitId: selectedUnit.id,
+                                            deviceId: dev.id,
+                                            automation: {
+                                              sunsetOnEnabled: Boolean(dev.automation?.sunsetOnEnabled),
+                                              sunsetOffTime: dev.automation?.sunsetOffTime ?? "23:30",
+                                              sensorLightAutoEnabled: Boolean(dev.automation?.sensorLightAutoEnabled),
+                                              scheduleEnabled: Boolean(dev.automation?.scheduleEnabled),
+                                              scheduleStartTime: dev.automation?.scheduleStartTime ?? "18:00",
+                                              scheduleEndTime: val,
+                                            },
+                                          });
+                                        }
+                                      );
+                                    }}
+                                    className="comus-input min-h-[44px]"
+                                  />
+                                </div>
+                              </div>
+                              {dev.automation?.lastAutoReason && (
+                                <div className="rounded-lg border border-[#C8C4B0]/60 bg-[#FFFCFA] px-2.5 py-1.5 text-[11px] text-[#6B6B55]">
+                                  Son otonom işlem: <strong className="text-[#2C2C1A]">{dev.automation.lastAutoReason}</strong>
+                                  {dev.automation.lastAutoAt
+                                    ? ` · ${formatRelativeAge(dev.automation.lastAutoAt, nowMs).label || ""}`
+                                    : ""}
+                                </div>
+                              )}
                             </div>
                           </div>
                         );
@@ -3647,6 +5480,48 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
               {/* TAB 3: Tasmota 192.168.1.109 Hub, IR Library & Simple Signal Recorder */}
               {detailTab === "hardware" && (
                 <div className="space-y-4">
+                  {/* Live Hub Diagnostics Snapshot */}
+                  {selectedUnit.hubMac && (() => {
+                    const online = Boolean(liveHubDoc?.online);
+                    const age = formatRelativeAge(
+                      liveHubDoc?.lastSeen ?? liveHubDoc?.updatedAt ?? null,
+                      nowMs
+                    );
+                    const ip = liveHubDoc?.localIp || liveHubDoc?.ip || null;
+                    const up = formatUptime(liveHubDoc?.uptimeSec ?? liveHubDoc?.uptime);
+                    return (
+                      <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#C0DD97] bg-[#EAF3DE]/60 p-3 text-xs sm:grid-cols-4">
+                        <div className="min-w-0">
+                          <div className="text-[10px] uppercase text-[#6B6B55]">Durum</div>
+                          <div className={`font-bold ${online ? "text-[#3B6D11]" : "text-[#9C4E24]"}`}>
+                            {online ? "Çevrimiçi" : "Çevrimdışı"}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] uppercase text-[#6B6B55]">Wi-Fi / Son Paket</div>
+                          <div className="truncate font-semibold text-[#2C2C1A]">
+                            {typeof liveHubDoc?.rssi === "number" ? `${liveHubDoc.rssi} dBm` : "—"}
+                            {age.label ? ` · ${age.label}` : ""}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] uppercase text-[#6B6B55]">Firmware / IP</div>
+                          <div className="truncate font-semibold text-[#2C2C1A]">
+                            {liveHubDoc?.firmwareVersion || "—"}
+                            {ip ? ` · ${ip}` : ""}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] uppercase text-[#6B6B55]">Çalışma / IR</div>
+                          <div className="truncate font-semibold text-[#2C2C1A]">
+                            {up ? `${up} · ` : ""}
+                            {learnedCount} kayıtlı tuş
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <div className="space-y-3 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
                       Lerlink ESP32-C3 / Tasmota Hub Eşleme
@@ -3833,6 +5708,60 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                       </button>
                     </div>
                   </div>
+
+                  {/* Captured / Learned Signals List in Hardware Tab */}
+                  {learnedSignals.length > 0 && (
+                    <div className="space-y-2 rounded-xl border border-[#C8C4B0]/70 bg-[#F6F1E8]/60 p-4">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                        Kayıtlı / Yakalanan IR Sinyalleri ({learnedSignals.length})
+                      </div>
+                      <div className="max-h-[260px] space-y-1.5 overflow-y-auto pr-1">
+                        {learnedSignals.map((sig) => (
+                          <div
+                            key={sig.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#C8C4B0]/60 bg-[#FFFCFA] px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-[#2C2C1A]">{sig.label}</span>
+                              <span className="font-mono text-[10.5px] text-[#6B6B55]">({sig.id})</span>
+                              {sig.protocol && (
+                                <span className="rounded bg-[#EAF3DE] px-1.5 py-0.5 text-[10px] font-bold text-[#3B6D11]">
+                                  {sig.protocol}
+                                  {sig.bits ? ` · ${sig.bits}b` : ""}
+                                </span>
+                              )}
+                              {sig.data && (
+                                <code className="font-mono text-[10.5px] text-[#2C2C1A]">{sig.data}</code>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {sig.learnedAtMs && (
+                                <span className="text-[10.5px] text-[#6B6B55]">
+                                  {formatDateTimeShort(sig.learnedAtMs)}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void runAction(`${sig.label} testi gönderildi.`, async () => {
+                                    await callFn("sendManagerCommand", {
+                                      propertyId: selectedPropId,
+                                      unitId: selectedUnit.id,
+                                      action: { type: "ir_send_learned", buttonName: sig.id },
+                                    });
+                                  })
+                                }
+                                className="comus-btn-ghost min-h-[38px] px-2.5 text-[11px]"
+                              >
+                                Test
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -3877,9 +5806,17 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         <button
                           type="button"
                           onClick={() => {
-                            void navigator.clipboard.writeText(selectedUnit.guestAccess?.qrUrl || "");
-                            setCopiedUrl(true);
-                            setTimeout(() => setCopiedUrl(false), 1800);
+                            if (!navigator.clipboard) {
+                              toast.error("Panoya kopyalama bu tarayıcıda desteklenmiyor.");
+                              return;
+                            }
+                            void navigator.clipboard
+                              .writeText(selectedUnit.guestAccess?.qrUrl || "")
+                              .then(() => {
+                                setCopiedUrl(true);
+                                setTimeout(() => setCopiedUrl(false), 1800);
+                              })
+                              .catch(() => toast.error("Bağlantı kopyalanamadı."));
                           }}
                           className="comus-btn-primary min-h-[44px] shrink-0"
                         >
@@ -3930,7 +5867,20 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                     <button
                       type="button"
                       disabled={busy || !selectedUnit.hubMac}
-                      onClick={() =>
+                      onClick={() => {
+                        const checkInDate = new Date(checkInLocal);
+                        const checkOutDate = new Date(checkOutLocal);
+                        if (
+                          Number.isNaN(checkInDate.getTime()) ||
+                          Number.isNaN(checkOutDate.getTime())
+                        ) {
+                          toast.error("Lütfen geçerli Check-In ve Check-Out tarihleri seçin.");
+                          return;
+                        }
+                        if (checkOutDate.getTime() <= checkInDate.getTime()) {
+                          toast.error("Check-Out tarihi Check-In tarihinden sonra olmalıdır.");
+                          return;
+                        }
                         void runAction("QR kumanda erişimi oluşturuldu ve odaya bağlandı.", async () => {
                           const res = await callFn<
                             Record<string, unknown>,
@@ -3940,12 +5890,12 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                             unitId: selectedUnit.id,
                             guestName: guestName.trim() || "Misafir",
                             reservationCode: reservationCode.trim() || "PURELY",
-                            checkInIso: new Date(checkInLocal).toISOString(),
-                            checkOutIso: new Date(checkOutLocal).toISOString(),
+                            checkInIso: checkInDate.toISOString(),
+                            checkOutIso: checkOutDate.toISOString(),
                           });
                           syncUnitLinkToPurelyIstanbulRoom(res.qrUrl, true);
-                        })
-                      }
+                        });
+                      }}
                       className="comus-btn-primary min-h-[44px]"
                     >
                       QR Oturumu Oluştur &amp; Odaya Aktifleştir
@@ -4029,6 +5979,105 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
           )}
         </div>
       </div>
+
+      {/* Property-Wide & Unit Real Energy Savings Card (% + kWh, no TL price input) */}
+      {(() => {
+        const totals = units.reduce(
+          (acc, u) => {
+            const s = u.energySavings;
+            if (!s) return acc;
+            return {
+              kwh: acc.kwh + (Number(s.estimatedSavedKwh) || 0),
+              door: acc.door + (Number(s.doorAutoOffCount) || 0),
+              unoccupied: acc.unoccupied + (Number(s.unoccupiedAutoOffCount) || 0),
+              checkout: acc.checkout + (Number(s.checkoutAutoOffCount) || 0),
+              timer: acc.timer + (Number(s.timerAutoOffCount) || 0),
+              scenario: acc.scenario + (Number(s.scenarioAutoOffCount) || 0),
+              clamp: acc.clamp + (Number(s.guardrailClampCount) || 0),
+              interventions: acc.interventions + (Number(s.totalInterventions) || 0),
+            };
+          },
+          { kwh: 0, door: 0, unoccupied: 0, checkout: 0, timer: 0, scenario: 0, clamp: 0, interventions: 0 }
+        );
+        const unitCount = Math.max(1, units.length);
+        const calcSavedPct = (savedKwh: number, count: number) => {
+          if (savedKwh <= 0) return 0;
+          const baseline = count * 14.4;
+          return Math.min(45, Math.max(1, Math.round((savedKwh / (savedKwh + baseline)) * 100)));
+        };
+        const propertySavedPct = calcSavedPct(totals.kwh, unitCount);
+        const unitKwh = Number(selectedUnit?.energySavings?.estimatedSavedKwh) || 0;
+        const unitSavedPct = calcSavedPct(unitKwh, 1);
+
+        return (
+          <div className="comus-card space-y-3">
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-widest text-[#3B6D11]">
+                Akıllı Kumanda &amp; Senaryo Enerji Tasarrufu
+              </div>
+              <div className="text-xs text-[#6B6B55]">
+                Gerçek otonom kapatma, zamanlayıcı ve sıcaklık kısıtı müdahalelerinden elde edilen enerji tasarrufu
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-[#C0DD97] bg-[#EAF3DE] p-3.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#3B6D11]">
+                  Ortalama Tasarruf (Mülk)
+                </div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="text-2xl font-bold text-[#2C2C1A]">
+                    %{propertySavedPct}
+                  </span>
+                  <span className="text-sm font-semibold text-[#3B6D11]">
+                    {totals.kwh.toFixed(2)} kWh
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-[#3B6D11]">
+                  {totals.kwh > 0
+                    ? `Enerji sarfiyatından %${propertySavedPct} tasarruf edildi · ${totals.interventions} müdahale`
+                    : "0 müdahale · senaryo bekleniyor"}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#C8C4B0] bg-[#F6F1E8] p-3.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                  Seçili Birim ({selectedUnit ? `Oda ${selectedUnit.roomNumber}` : "—"})
+                </div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="text-2xl font-bold text-[#2C2C1A]">
+                    %{unitSavedPct}
+                  </span>
+                  <span className="text-sm font-semibold text-[#3B6D11]">
+                    {unitKwh.toFixed(2)} kWh
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-[#6B6B55]">
+                  {unitKwh > 0
+                    ? `Enerji sarfiyatından %${unitSavedPct} tasarruf edildi`
+                    : "Henüz birim tasarruf kaydı yok"}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#C8C4B0] bg-[#FFFCFA] p-3.5 text-[11px] text-[#6B6B55] space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6B6B55]">
+                  Müdahale Dağılımı
+                </div>
+                <div className="flex justify-between"><span>Kapı/Pencere Açık Kapatma:</span><strong className="text-[#2C2C1A]">{totals.door}</strong></div>
+                <div className="flex justify-between"><span>Boş Oda / Check-Out:</span><strong className="text-[#2C2C1A]">{totals.unoccupied + totals.checkout}</strong></div>
+                <div className="flex justify-between"><span>15–90 dk Oto Kapatma:</span><strong className="text-[#2C2C1A]">{totals.timer}</strong></div>
+                <div className="flex justify-between"><span>Senaryo &amp; Derece Kısıtı:</span><strong className="text-[#2C2C1A]">{totals.scenario + totals.clamp}</strong></div>
+              </div>
+            </div>
+
+            {totals.interventions === 0 && (
+              <p className="text-[11px] text-[#6B6B55]">
+                Henüz otonom kapatma veya kısıt kaydı oluşmadı; kapı sensörü, check-out, senaryolar veya 15–90 dk otomatik kapatma tetiklendikçe gerçek kWh ve yüzde (%) enerji tasarrufu burada anlık olarak birikecektir.
+              </p>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Açılır Pencere: Mülk / Birim Ekle (Tüm otel birimleri buradan seçilir) */}
       {roomPickerOpen && (
