@@ -460,11 +460,15 @@ function getHubSignalLabel(rssi?: number | null): {
 function getBleSignalHealth(
   rssi?: number | null,
   lastSeen?: Timestamp | number | string | null,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  protocol?: string | null
 ): BleSignalHealth {
   const { ageSec, label: ageLabel } = formatRelativeAge(lastSeen, nowMs);
+  // Xiaomi MCCGQ02HL emits sparse heartbeats (~20–60 min) when idle; allow 75 min.
+  // BTHome v2 (Shelly BLU) emits frequent packets; allow 10 min.
+  const staleThresholdSec = protocol === "xiaomi" ? 4500 : 600;
 
-  if (ageSec !== null && ageSec > 300) {
+  if (ageSec !== null && ageSec > staleThresholdSec) {
     return {
       level: 0,
       label: "Sinyal Yok",
@@ -1174,7 +1178,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
     for (const s of bleSensors) {
       doors[s.id] = s.door;
       lights[s.id] = s.light ?? null;
-      staleSensors[s.id] = getBleSignalHealth(s.rssi, s.lastSeen, nowMs).stale;
+      staleSensors[s.id] = getBleSignalHealth(s.rssi, s.lastSeen, nowMs, s.protocol).stale;
     }
     const acPower = Boolean(selectedUnit.hvacConfig?.power);
     const tvPower = Boolean(selectedUnit.tvConfig?.power);
@@ -2004,7 +2008,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                 <span className="opacity-85">· {s.tiltDeg}°</span>
                               )}
                               {typeof s.rssi === "number" && (() => {
-                                const h = getBleSignalHealth(s.rssi, s.lastSeen, nowMs);
+                                const h = getBleSignalHealth(s.rssi, s.lastSeen, nowMs, s.protocol);
                                 return (
                                   <span className="ml-0.5 inline-flex items-center gap-1 opacity-85">
                                     <SignalBars level={h.level} tone={h.tone} />
@@ -2309,7 +2313,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                         bleSensors[0] ??
                         null;
                       const health = primarySensor
-                        ? getBleSignalHealth(primarySensor.rssi, primarySensor.lastSeen, nowMs)
+                        ? getBleSignalHealth(primarySensor.rssi, primarySensor.lastSeen, nowMs, primarySensor.protocol)
                         : null;
                       const sensorOnline = Boolean(hubOnline && primarySensor && health && !health.stale);
                       return (
@@ -2466,7 +2470,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                   orderedSensors.find((s) => (s.role || "balcony_window") === "balcony_window") ??
                   null;
                 const hasFreshSensor = orderedSensors.some(
-                  (s) => !getBleSignalHealth(s.rssi, s.lastSeen, nowMs).stale
+                  (s) => !getBleSignalHealth(s.rssi, s.lastSeen, nowMs, s.protocol).stale
                 );
                 const hasClimate =
                   typeof selectedUnit.climateState?.temperature === "number" &&
@@ -2513,7 +2517,8 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                           const h = getBleSignalHealth(
                             balconySensor.rssi,
                             balconySensor.lastSeen,
-                            nowMs
+                            nowMs,
+                            balconySensor.protocol
                           );
                           return `${balconySensor.name || balconySensor.id} · ${
                             balconySensor.door === "closed"
@@ -2831,7 +2836,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                               (r) => r.id === (s.role || "balcony_window")
                             );
                             const isOpen = s.door === "open" || s.door === "left_open";
-                            const h = getBleSignalHealth(s.rssi, s.lastSeen, nowMs);
+                            const h = getBleSignalHealth(s.rssi, s.lastSeen, nowMs, s.protocol);
                             const changeAge = formatRelativeAge(s.lastDoorChangeAt, nowMs);
                             const lightAge = formatRelativeAge(s.lightUpdatedAt, nowMs);
                             const lowBattery = typeof s.battery === "number" && s.battery < 20;
@@ -4915,7 +4920,7 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                       {typeof s.battery === "number" && <span>· Pil %{s.battery}</span>}
                                     </div>
                                     {(() => {
-                                      const h = getBleSignalHealth(s.rssi, s.lastSeen, nowMs);
+                                      const h = getBleSignalHealth(s.rssi, s.lastSeen, nowMs, s.protocol);
                                       return (
                                         <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] opacity-95">
                                           <SignalBars level={h.level} tone={h.tone} />
