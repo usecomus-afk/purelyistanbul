@@ -2868,20 +2868,102 @@ export function PurelyRemoteHubPanel({ hotels }: PurelyRemoteHubPanelProps) {
                                       <span className="font-mono text-[10px]">{s.id}</span>
                                     </div>
                                   </div>
-                                  <span
-                                    className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-bold ${
-                                      isOpen
-                                        ? "bg-[#C1622F] text-white"
-                                        : "bg-[#3B6D11] text-white"
-                                    }`}
-                                  >
-                                    {s.door === "closed"
-                                      ? "KAPALI"
-                                      : s.door === "left_open"
-                                        ? "UZUN AÇIK"
-                                        : "AÇIK"}
-                                  </span>
+                                  <div className="flex shrink-0 items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      aria-label={`${s.name || s.id} adını düzenle`}
+                                      title="Sensör adını ve rolünü düzenle"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setEditingSensorId(s.id);
+                                        setEditingSensorName(s.name || s.id);
+                                        setEditingSensorRole((s.role || "balcony_window") as BleSensorRole);
+                                      }}
+                                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#C8C4B0] bg-[#FFFCFA] text-[#2C2C1A] hover:bg-[#EAF3DE]"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </button>
+                                    <span
+                                      className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-bold ${
+                                        isOpen
+                                          ? "bg-[#C1622F] text-white"
+                                          : "bg-[#3B6D11] text-white"
+                                      }`}
+                                    >
+                                      {s.door === "closed"
+                                        ? "KAPALI"
+                                        : s.door === "left_open"
+                                          ? "UZUN AÇIK"
+                                          : "AÇIK"}
+                                    </span>
+                                  </div>
                                 </div>
+
+                                {editingSensorId === s.id && (
+                                  <form
+                                    className="space-y-2 rounded-xl border border-[#C0DD97] bg-[#FFFCFA] p-2.5"
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      const nextName = editingSensorName.trim();
+                                      if (!nextName) return;
+                                      void runAction(
+                                        `${nextName} sensör bilgileri güncellendi.`,
+                                        async () => {
+                                          await callFn("updateBleSensor", {
+                                            propertyId: selectedPropId,
+                                            unitId: selectedUnit.id,
+                                            sensorMac: s.id,
+                                            sensorName: nextName,
+                                            role: editingSensorRole,
+                                          });
+                                          setEditingSensorId(null);
+                                        }
+                                      );
+                                    }}
+                                  >
+                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                      <input
+                                        type="text"
+                                        required
+                                        maxLength={80}
+                                        value={editingSensorName}
+                                        onChange={(e) => setEditingSensorName(e.target.value)}
+                                        placeholder="Sensör adı"
+                                        className="comus-input min-h-[44px] w-full bg-white text-[#2C2C1A]"
+                                      />
+                                      <select
+                                        value={editingSensorRole}
+                                        onChange={(e) =>
+                                          setEditingSensorRole(e.target.value as BleSensorRole)
+                                        }
+                                        className="comus-input min-h-[44px] w-full bg-white text-[#2C2C1A]"
+                                      >
+                                        {BLE_SENSOR_ROLES.map((r) => (
+                                          <option key={r.id} value={r.id}>
+                                            {r.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <button
+                                        type="submit"
+                                        disabled={busy || !editingSensorName.trim()}
+                                        className="comus-btn-primary min-h-[40px] px-3 text-xs"
+                                      >
+                                        <Check className="h-3.5 w-3.5" />
+                                        <span>Kaydet</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingSensorId(null)}
+                                        className="comus-btn-ghost min-h-[40px] px-3 text-xs"
+                                      >
+                                        İptal
+                                      </button>
+                                    </div>
+                                  </form>
+                                )}
 
                                 <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
                                   <div className="rounded-lg bg-[#FFFCFA] p-2 border border-[#C8C4B0]/50">
